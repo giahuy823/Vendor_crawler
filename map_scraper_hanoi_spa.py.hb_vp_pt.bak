@@ -1,0 +1,1742 @@
+import sys
+import time
+import json
+import re
+import os
+import signal
+from urllib.parse import unquote
+
+# Cấu hình hiển thị đúng tiếng Việt UTF-8 trên Terminal Windows
+if sys.platform.startswith('win'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except AttributeError:
+        pass
+
+from playwright.sync_api import sync_playwright
+
+# ==================== CẤU HÌNH TRÌNH DUYỆT ĐĂNG NHẬP ====================
+USE_MY_CHROME_PROFILE = False  # Đổi thành True để dùng Chrome thật đã đăng nhập của bạn (Lưu ý: Phải đóng Chrome trước khi chạy)
+# NHỚ ĐỔI đường dẫn này thành profile Chrome thật của MÁY ANH (thay "TENUSER" bằng tên user Windows của anh)
+CHROME_PROFILE_PATH = r"C:\Users\TENUSER\AppData\Local\Google\Chrome\User Data"
+
+CHECKPOINT_EVERY = 10  # Lưu checkpoint sau mỗi N địa điểm đã quét chi tiết, tránh mất dữ liệu nếu crash giữa chừng
+
+LINKS_FOLDER = "links_workers"
+CRAWL_FOLDER = "crawl_data"
+LINKS_SAVE_EVERY = 10  # Lưu links ra file mỗi N links mới tìm được, phòng crash mất dữ liệu
+FLAGS_FOLDER = "Flag_Worker"
+FLAG_SAVE_EVERY_LINKS = 10  # Lưu cờ và checkpoint mỗi N links đã xử lý ở Bước 2
+
+# ==================== XỬ LÝ CTRL+C AN TOÀN ====================
+_interrupted = False
+_interrupt_count = 0
+
+def _ctrl_c_handler(signum, frame):
+    global _interrupted, _interrupt_count
+    _interrupt_count += 1
+    _interrupted = True
+    if _interrupt_count >= 2:
+        print(f"\n[!] Ctrl+C lần 2 - Thoát ngay!")
+        sys.exit(1)
+    print(f"\n[!] Ctrl+C! Đang hoàn thành thao tác hiện tại và lưu dữ liệu... (nhấn lần nữa để thoát ngay)")
+
+
+def extract_place_id(url):
+    """Trích xuất place_id từ URL"""
+    match = re.search(r'place_id=([^&]+)', url)
+    return match.group(1) if match else None
+
+
+def extract_unique_key(url):
+    """
+    Trích xuất khóa định danh duy nhất của địa điểm từ Google Maps URL để so sánh trùng lặp.
+    Hỗ trợ cả Link chia sẻ (query_place_id=ChIJ...) và Link trực tiếp chứa mã FID/CID (!1s0x...:0x...).
+    """
+    if not url:
+        return ""
+    match_place_id = re.search(r'query_place_id=([^&]+)', url)
+    if match_place_id:
+        return match_place_id.group(1)
+    match_place_id_2 = re.search(r'place_id=([^&]+)', url)
+    if match_place_id_2:
+        return match_place_id_2.group(1)
+    match_fid = re.search(r'!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)', url)
+    if match_fid:
+        return match_fid.group(1)
+    match_cid = re.search(r'!1s([0x0-9a-fA-F]+)', url)
+    if match_cid:
+        return match_cid.group(1)
+    normalized = url.split('?')[0].split('&')[0]
+    normalized = re.sub(r'/@[0-9.-]+,[0-9.-]+,[0-9a-zA-Z.]+', '', normalized)
+    return normalized
+
+
+def clean_text(text):
+    """Loại bỏ các ký tự xuống dòng, khoảng trắng thừa, ký tự ẩn và các icon đặc biệt (\ue000-\uf8ff)"""
+    if not text:
+        return ""
+    cleaned = re.sub(r'[\u200e\u200f\u200b\ufeff\n\r\t\ue000-\uf8ff]', '', text)
+    return cleaned.strip()
+
+
+# ==================== TỪ KHÓA LỌC LOẠI HÌNH LƯU TRÚ ====================
+# Chỉ lấy những địa điểm có tên/loại hình chứa các chữ được cho phép:
+INCLUDE_KEYWORDS = [
+    "hotel",
+    "khách sạn", "khach san",
+    "bungalow",
+    "boutique hotel",
+    "boutique",
+    "homestay", "home stay", "home-stay",
+    "resort",
+    "novotel",
+    "retreat",
+    "villa", "villas",
+    # Mở rộng cho căn hộ dịch vụ cao cấp, condotel, residence, lodge:
+    "serviced apartment", "căn hộ dịch vụ", "căn hộ khách sạn", "căn hộ du lịch",
+    "apartment hotel", "aparthotel",
+    "residence", "residences", "condotel", "suites",
+    "ecolodge", "lodge", "onsen",
+    "lodging", "nơi lưu trú", "cơ sở lưu trú",
+    "motel", "hostel", "inn"
+]
+
+EXCLUDE_CATEGORIES = [
+    "village hall",
+    # 1. Cơ quan, Công ty & Dịch vụ thương mại không lưu trú
+    "corporate office",
+    "company",
+    "business center",
+    "holding company",
+    "real estate agency",
+    "real estate agents",
+    "travel agency",
+    "tour agency",
+    "logistics service",
+    "construction company",
+    "software company",
+    "manufacturer",
+    "warehouse",
+
+    # 2. Thú cưng & Chăm sóc động vật
+    "pet groomer",
+    "pet sitter",
+    "pet store",
+    "pet supply store",
+    "veterinarian",
+    "veterinary care",
+    "animal hospital",
+    "pet boarding service",
+    "dog trainer",
+    "pet trainer",
+    "aquarium shop",
+
+    # 3. Điểm tham quan, Giải trí & Giáo dục
+    "tourist attraction",
+    "theme park",
+    "ecological park",
+    "hotel management school",
+
+    # 4. Spa, Làm đẹp & Ăn uống không lưu trú
+    "massage spa",
+    "restaurant",
+    "vietnamese restaurant"
+]
+
+# Loại bỏ triệt để những địa điểm rác (Nhà trọ / Nhà khách / Dịch vụ thú cưng / Massage / Nông trại / Cơ quan / ...):
+EXCLUDE_KEYWORDS = [
+    # 1. Loại hình lưu trú bị loại trừ (nhà trọ, nhà khách, nhà nghỉ, ...)
+    "nhà trọ", "nha tro",
+    "phòng trọ", "phong tro",
+    "dãy trọ", "day tro",
+    "khu trọ", "khu tro",
+    "nhà trọ sinh viên", "nha tro sinh vien",
+    "phòng trọ sinh viên", "phong tro sinh vien",
+    "nhà trọ bình dân", "nha tro binh dan",
+    "cho thuê phòng trọ", "cho thue phong tro",
+    "cho thuê phòng", "cho thue phong",
+    "boarding house", "room for rent",
+    "ký túc xá", "ky tuc xa", "kí túc xá", "ki tuc xa", "ktx",
+    "dorm", "dormitory",
+
+    "nhà nghỉ", "nha nghi",
+    "farmstay", "farm stay", "farm-stay",
+    "campground", "camping", "glamping", "cắm trại", "cam trai",
+    "bed & breakfast", "bed and breakfast", "b&b",
+    "capsule hotel", "capsule",
+
+    # 2. Chăm sóc thú cưng / Chó mèo / Thú y
+    "chó mèo", "cho meo",
+    "thú cưng", "thu cung",
+    "thú y", "thu y", "bác sĩ thú y", "bac si thu y",
+    "phòng khám thú y", "phong kham thu y", "bệnh viện thú y", "benh vien thu y",
+    "khách sạn thú cưng", "khach san thu cung",
+    "khách sạn chó mèo", "khach san cho meo",
+    "pet hotel", "pet grooming", "pet groomer", "pet sitter",
+    "cat grooming", "dog grooming", "cat hotel", "dog hotel",
+    "pet shop", "pet store", "pet care", "pet clinic",
+    "cat cafe", "cafe mèo", "cafe cho", "cà phê thú cưng",
+    "cắt tỉa lông", "cat tia long", "spa thú cưng", "spa thu cung",
+    "tắm chó", "tam cho", "tắm mèo", "tam meo",
+    "phụ kiện thú cưng", "thức ăn thú cưng",
+    "trại chó", "trai cho", "trại mèo", "trai meo", "bán chó", "ban cho", "bán mèo", "ban meo",
+
+    # 3. Dịch vụ làm đẹp / Massage / Karaoke / Giải trí
+    "massage", "mát xa", "mat xa",
+    "xông hơi", "xong hoi",
+    "dưỡng sinh", "duong sinh",
+    "ráy tai", "ray tai",
+    "gội đầu", "goi dau",
+    "thẩm mỹ viện", "tham my vien",
+    "karaoke", "hát cho nhau nghe",
+    "vũ trường", "bida", "billiards",
+
+    # 4. Nông trại / Chăn nuôi / Trại giống
+    "trại gà", "trai ga",
+    "trại heo", "trai heo",
+    "trại bò", "trai bo",
+    "trại vịt", "trai vit",
+    "trại nấm", "trai nam",
+    "trại cá", "trai ca",
+    "trại giống", "trai ong",
+    "cơ sở sản xuất", "xưởng", "nhà máy", "kho hàng",
+
+    # 5. Địa danh hành chính / Tổ dân phố / Cơ quan công quyền rác
+    "tổ 1", "tổ 2", "tổ 3", "tổ 4", "tổ 5", "tổ 6", "tổ 7", "tổ 8", "tổ 9", "tổ 10",
+    "tổ 11", "tổ 12", "tổ 13", "tổ 14", "tổ 15", "tổ 16", "tổ 17", "tổ 18", "tổ 19", "tổ 20",
+    "tổ dân phố", "to dan pho", "khu phố", "khu dân cư",
+    "nhà văn hóa", "nha van hoa",
+    "hợp tác xã", "hop tac xa", "htx",
+    "trạm y tế", "tram y te", "bệnh viện", "phòng khám", "nhà thuốc", "hiệu thuốc",
+    "ủy ban", "uy ban", "ubnd", "hội đồng nhân dân",
+    "công an", "chi cục", "bưu điện", "ngân hàng", "trạm điện", "nghĩa trang",
+    "trường học", "truong hoc", "trường mầm non", "trường tiểu học", "trường thcs", "trường thpt", "trường đại học", "cao đẳng", "học viện", "hotel management school",
+
+    # 6. Công ty / Doanh nghiệp / Cửa hàng / Bất động sản
+    "corporate office", "văn phòng", "trụ sở",
+    "công ty", "cong ty", "cty", "tnhh", "cổ phần", "co phan", "jsc", "xí nghiệp", "xi nghiep",
+    "doanh nghiệp", "doanh nghiep", "tổng công ty", "tong cong ty", "văn phòng đại diện", "van phong dai dien",
+    "chi nhánh công ty", "chi nhanh cong ty", "tập đoàn", "tap doan",
+    "bất động sản", "bat dong san", "môi giới", "moi gioi", "địa ốc", "dia oc",
+    "đại lý du lịch", "dai ly du lich", "tour operator", "bán vé tour",
+    "thiết kế thi công", "xây dựng", "xay dung", "nội thất", "noi that",
+    "tạp hóa", "siêu thị", "chợ ", "tiệm bách hóa", "showroom", "tiệm may", "giặt là", "giặt ủi", "cầm đồ",
+    "garage", "sửa xe", "rửa xe", "vật liệu xây dựng",
+    "quán ăn", "quán nhậu", "quán bún", "quán phở", "quán cơm", "trà sữa", "cà phê", "cafe"
+]
+
+def extract_title_from_url(url):
+    """
+    Trích xuất tên địa điểm trực tiếp từ đường dẫn Google Maps URL làm dự phòng khẩn cấp
+    khi trang load chậm hoặc DOM bị lỗi/không lấy được h1.
+    Ví dụ: /maps/place/Le+Journey+Elegance+Cruise/... -> Le Journey Elegance Cruise
+    """
+    if not url:
+        return ""
+    match = re.search(r'/maps/place/([^/@?]+)', url)
+    if match:
+        raw_name = unquote(match.group(1)).replace('+', ' ')
+        return clean_text(raw_name)
+    return ""
+
+
+def is_accommodation(title, category):
+    """
+    Bộ lọc loại hình lưu trú nghiêm ngặt:
+    1. BƯỚC 1: Loại bỏ nếu category là loại hình bị cấm (Guest house, Campground, Pet groomer, Massage spa, Restaurant...)
+    2. BƯỚC 2: Loại bỏ nếu chứa từ khóa cấm/rác trong title hoặc category (nhà trọ, nhà khách, nhà nghỉ, massage, chó mèo...)
+    3. BƯỚC 3: Loại bỏ tiêu đề quá ngắn (<= 2 ký tự) hoặc tiêu đề rác (N/A, Add website...)
+    4. BƯỚC 4: Kiểm tra từ khóa hợp lệ (hotel, khách sạn, resort, villa, retreat, bungalow...) -> GIỮ LẠI
+    """
+    if not title:
+        return False
+    
+    title_clean = title.strip()
+    title_lower = title_clean.lower()
+    cat_lower = (category or "").lower().strip()
+    full_text = f"{title_lower} {cat_lower}"
+
+    # 1. BƯỚC 1: LOẠI BỎ nếu Category thuộc loại hình bị cấm
+    for ex_cat in EXCLUDE_CATEGORIES:
+        if ex_cat in cat_lower:
+            return False
+
+    # 2. BƯỚC 2: LOẠI BỎ nếu chứa từ khóa cấm/rác trong tiêu đề hoặc loại hình
+    for ex_kw in EXCLUDE_KEYWORDS:
+        if ex_kw in title_lower or ex_kw in cat_lower:
+            return False
+
+    # 3. BƯỚC 3: LOẠI BỎ tiêu đề không hợp lệ / quá ngắn
+    if len(title_clean) <= 2 or title_lower in ["n/a", "add website", "google maps", "xem thêm"]:
+        return False
+
+    # 4. BƯỚC 4: Kiểm tra từ khóa hợp lệ (Khách sạn, Resort, Villa, Bungalow, ...)
+    for inc_kw in INCLUDE_KEYWORDS:
+        if inc_kw in full_text:
+            return True
+
+    return False
+
+
+def extract_category(page):
+    """
+    Lấy category/loại hình tiệm/khách sạn hiển thị ngay dưới tên tiệm trên Google Maps.
+    Ưu tiên tìm trong container header (ngay dưới H1) để tránh nhặt nhầm nút Add hours / Add a photo ở chân trang.
+    """
+    try:
+        page.wait_for_selector('div.LBgpqf, div.skqShb, div.TIHn2, button[jsaction*="category"]', timeout=3000)
+    except Exception:
+        pass
+
+    # Bộ lọc rác giao diện (cả tiếng Anh lẫn tiếng Việt): nút đóng góp, nút thêm thông tin
+    trash_patterns = re.compile(
+        r'^(add\b|thêm\b|suggest\b|đề xuất\b|claim\b|chỉnh sửa\b|see photos|xem ảnh)',
+        re.IGNORECASE
+    )
+    trash_keywords = {
+        "add a photo", "thêm ảnh", "add photo", "see photos", "xem ảnh",
+        "add hours", "thêm giờ mở cửa", "add opening hours", "thêm giờ",
+        "add website", "thêm trang web", "add a website",
+        "add phone number", "thêm số điện thoại", "add place's phone number",
+        "suggest an edit", "đề xuất chỉnh sửa", "claim this business"
+    }
+
+    # Ưu tiên các selector nằm TRONG khối Header (dưới H1)
+    selectors = [
+        'div.LBgpqf .mgr77e',                            # Category khách sạn (5-star hotel, Resort hotel, Serviced apartment...)
+        'div.skqShb .mgr77e',
+        'div.TIHn2 .mgr77e',
+        'div.LBgpqf button[jsaction*="category"]',       # Standard place category button trong header
+        'div.skqShb button[jsaction*="category"]',
+        'div.TIHn2 button[jsaction*="category"]',
+        'button[jsaction*="category"]',                  # Fallback nếu container đổi class
+        'button[jsaction*="pane.rating.category"]',
+        '.mgr77e',                                       # Fallback .mgr77e nếu không nằm trong header chuẩn
+        'div.LBgpqf button',
+    ]
+    for sel in selectors:
+        try:
+            elements = page.locator(sel).all()
+            for el in elements:
+                text = clean_text(el.inner_text())
+                # Loại bỏ ký tự phân cách như dấu chấm tròn ở đầu (ví dụ: "· 5-star hotel" -> "5-star hotel")
+                text = re.sub(r'^[·\s•.-]+', '', text).strip()
+                if not text:
+                    continue
+                # Bỏ qua nếu chỉ là số hoặc sao rating (vd "4.4", "★★★★")
+                if re.match(r'^[\d.,\s★]+$', text):
+                    continue
+                text_lower = text.lower().strip()
+                if text_lower in trash_keywords or trash_patterns.search(text_lower):
+                    continue
+                if len(text) > 50:
+                    continue
+                return text
+        except Exception:
+            continue
+    return ""
+
+
+def atomic_save(all_results, output_file):
+    """Ghi file dạng atomic (ghi tạm rồi rename) để tránh hỏng file nếu bị ngắt giữa chừng."""
+    tmp_file = output_file + ".tmp"
+    with open(tmp_file, 'w', encoding='utf-8') as f:
+        json.dump(all_results, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_file, output_file)
+
+
+def setup_maps_resource_blocking(context):
+    """Chặn tải hình ảnh, font, media và tracking scripts để tăng tốc tải trang Google Maps."""
+    def block_resources(route):
+        try:
+            resource_type = route.request.resource_type
+            url = route.request.url.lower()
+            if resource_type in ["image", "font", "media"]:
+                route.abort()
+            elif any(track in url for track in ["google-analytics", "doubleclick", "googleadservices", "facebook.net"]):
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:
+            pass
+    context.route("**/*", block_resources)
+
+
+def get_links_file_path(output_file):
+    """Lấy đường dẫn file lưu links dựa trên tên file output."""
+    os.makedirs(LINKS_FOLDER, exist_ok=True)
+    match = re.search(r'(\d+)', os.path.basename(output_file))
+    worker_id = match.group(1) if match else "1"
+    return os.path.join(LINKS_FOLDER, f"links_worker{worker_id}.json")
+
+
+def save_links_atomic(place_urls, links_file):
+    """Lưu danh sách links đã thu thập vào file (atomic write)."""
+    tmp = links_file + ".tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(place_urls, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, links_file)
+
+
+
+
+def load_saved_links(links_file, session_keys):
+    """Tải toàn bộ links đã lưu trước đó để tiếp tục. Nạp session_keys để chống trùng lặp."""
+    if not os.path.exists(links_file):
+        return []
+    try:
+        with open(links_file, 'r', encoding='utf-8') as f:
+            saved_urls = json.load(f)
+        for url in saved_urls:
+            key = extract_unique_key(url)
+            if key:
+                session_keys.add(key)
+        print(f"[*] 🔄 Tải lại {len(saved_urls)} links từ phiên trước trong '{links_file}'.")
+        return saved_urls
+    except Exception as e:
+        print(f"[!] Lỗi đọc file links cũ '{links_file}': {e}")
+        return []
+
+
+def get_flag_file_path(output_file):
+    """Lấy đường dẫn file cờ dựa trên tên file output (ví dụ: Flag_Worker/flag_worker1.json)."""
+    os.makedirs(FLAGS_FOLDER, exist_ok=True)
+    match = re.search(r'(\d+)', os.path.basename(output_file))
+    worker_id = match.group(1) if match else "1"
+    return os.path.join(FLAGS_FOLDER, f"flag_worker{worker_id}.json")
+
+
+def load_worker_flag(flag_file, default_worker_id="1"):
+    """Đọc cờ của worker nếu tồn tại, nếu không khởi tạo cấu trúc mặc định."""
+    if os.path.exists(flag_file):
+        try:
+            with open(flag_file, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[!] Lỗi đọc file cờ '{flag_file}': {e}. Sẽ dùng cấu trúc cờ mặc định.")
+    return {
+        "worker_id": default_worker_id,
+        "current_step": "step_1_collect_links",
+        "step_1": {
+            "last_query_index": -1,
+            "last_query_text": "",
+            "total_queries": 0,
+            "total_links_collected": 0,
+            "completed": False
+        },
+        "step_2": {
+            "last_link_index": -1,
+            "last_link_url": "",
+            "total_links": 0,
+            "total_saved_records": 0,
+            "completed": False
+        },
+        "processed_keys": [],
+        "updated_at": ""
+    }
+
+
+def save_worker_flag(flag_data, flag_file):
+    """Lưu cờ an toàn (atomic write: ghi tạm rồi rename) để tránh hỏng file nếu ngắt đột ngột."""
+    import datetime
+    os.makedirs(os.path.dirname(flag_file), exist_ok=True)
+    flag_data["updated_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    tmp = flag_file + ".tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(flag_data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, flag_file)
+
+
+def scrape_google_maps_multi(queries, max_results=10000, output_file="hotels.json", extra_dedupe_files=None):
+    results = []
+    place_urls = []
+    session_keys = set()  # khóa định danh của các link đã thu thập TRONG LẦN CHẠY NÀY, chống trùng giữa các khu vực khác nhau
+
+    # QUAN TRỌNG: xóa cờ .done CŨ (nếu còn sót từ lần chạy trước) ngay khi bắt đầu
+    stale_marker = output_file + ".done"
+    if os.path.exists(stale_marker):
+        try:
+            os.remove(stale_marker)
+            print(f"[*] Đã xóa cờ hoàn thành CŨ '{stale_marker}' từ lần chạy trước.")
+        except Exception as e:
+            print(f"[!] Không xóa được cờ .done cũ: {e}")
+
+    # 1. Đọc danh sách cũ từ CHÍNH file output này (nếu đã từng chạy trước đó)
+    existing_records = []
+    existing_keys = set()
+    if os.path.exists(output_file):
+        try:
+            with open(output_file, 'r', encoding='utf-8') as f:
+                existing_records = json.load(f)
+                for r in existing_records:
+                    if "url" in r:
+                        key = extract_unique_key(r["url"])
+                        if key:
+                            existing_keys.add(key)
+            print(f"[*] Tìm thấy file dữ liệu cũ '{output_file}' với {len(existing_records)} kết quả.")
+            print("[*] Sẽ tự động loại trừ trùng lặp dựa trên GOOGLE MAPS URL (O(1) Check).")
+        except Exception as e:
+            print(f"[!] Lỗi khi đọc file cũ: {e}. Sẽ tiến hành tạo mới.")
+
+    # 1b. Đọc THÊM các file khác để lấy khóa định danh chống trùng lặp
+    for extra_file in (extra_dedupe_files or []):
+        if extra_file == output_file:
+            continue
+        if os.path.exists(extra_file):
+            try:
+                with open(extra_file, 'r', encoding='utf-8') as f:
+                    extra_data = json.load(f)
+                added_keys = 0
+                for r in extra_data:
+                    if "url" in r:
+                        key = extract_unique_key(r["url"])
+                        if key and key not in existing_keys:
+                            existing_keys.add(key)
+                            added_keys += 1
+                print(f"[*] Đã đọc thêm '{extra_file}' ({len(extra_data)} bản ghi, +{added_keys} khóa mới) để chống trùng lặp.")
+            except Exception as e:
+                print(f"[!] Lỗi khi đọc file chống trùng phụ '{extra_file}': {e}")
+
+    # ==================== THIẾT LẬP THƯ MỤC, KHÔI PHỤC LINKS & CỜ ====================
+    output_dir = os.path.dirname(output_file)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+        print(f"[*] Đã tạo/xác nhận thư mục output: {output_dir}/")
+
+    # Xác định worker_id và file cờ Flag_Worker
+    match = re.search(r'(\d+)', os.path.basename(output_file))
+    worker_id = match.group(1) if match else "1"
+    flag_file = get_flag_file_path(output_file)
+    flag_data = load_worker_flag(flag_file, default_worker_id=worker_id)
+    step_1_info = flag_data.setdefault("step_1", {})
+    step_2_info = flag_data.setdefault("step_2", {})
+    processed_keys_set = set(flag_data.get("processed_keys", []))
+
+    # Nạp các key đã có từ file kết quả vào processed_keys_set
+    for r in existing_records:
+        if "url" in r:
+            k = extract_unique_key(r["url"])
+            if k:
+                processed_keys_set.add(k)
+
+    links_file = get_links_file_path(output_file)
+    saved_links = load_saved_links(links_file, session_keys)
+    if saved_links:
+        place_urls.extend(saved_links)
+        print(f"[*] Đã khôi phục {len(saved_links)} links từ phiên trước trong '{links_file}'.")
+
+    last_links_saved_count = len(place_urls)
+
+    # Kiểm tra trạng thái Bước 1 từ cờ
+    step_1_completed = step_1_info.get("completed", False)
+    start_q_index = step_1_info.get("last_query_index", -1) + 1
+    if start_q_index < 0:
+        start_q_index = 0
+
+    if start_q_index >= len(queries):
+        step_1_completed = True
+        step_1_info["completed"] = True
+        flag_data["current_step"] = "step_2_crawl_details"
+        flag_data["processed_keys"] = list(processed_keys_set)
+        save_worker_flag(flag_data, flag_file)
+
+    print(f"\n{'='*60}")
+    print(f"  BẮT ĐẦU QUY TRÌNH SCRAPER (Worker {worker_id})")
+    print(f"  Tổng số queries Bước 1: {len(queries)}")
+    print(f"  Tổng links hiện có: {len(place_urls)} | Đã lưu: {len(existing_records)} địa điểm")
+    print(f"  Tự động lưu cờ và checkpoint mỗi {FLAG_SAVE_EVERY_LINKS} links ở Bước 2")
+    print(f"  Chế độ tối ưu: chặn tải ảnh/font/media")
+    print(f"{'='*60}")
+
+    if step_1_completed:
+        print(f"  [Flag_Worker] Cờ Worker {worker_id}: Bước 1 đã hoàn tất ({len(place_urls)} links) → Bỏ qua thu thập, crawl chi tiết ngay!")
+    else:
+        if start_q_index > 0:
+            last_q_name = step_1_info.get('last_query_text', '')
+            print(f"  [Flag_Worker] Cờ Worker {worker_id}: Phục hồi Bước 1 từ query #{start_q_index + 1}/{len(queries)}: '{queries[start_q_index]}'")
+            print(f"  (Đã hoàn thành {start_q_index} query trước đó, query gần nhất: '{last_q_name}')")
+
+    # Đăng ký handler Ctrl+C để lưu dữ liệu an toàn trước khi thoát
+    global _interrupted, _interrupt_count
+    _interrupted = False
+    _interrupt_count = 0
+    old_signal_handler = signal.signal(signal.SIGINT, _ctrl_c_handler)
+
+    show_browser = "--show-browser" in sys.argv
+    headless_mode = not show_browser
+
+    with sync_playwright() as p:
+        if USE_MY_CHROME_PROFILE:
+            print(f"Đang mở Google Chrome tại đường dẫn: {CHROME_PROFILE_PATH} (Headless={headless_mode})...")
+            context = p.chromium.launch_persistent_context(
+                CHROME_PROFILE_PATH,
+                channel="chrome",
+                headless=headless_mode
+            )
+            page = context.pages[0] if context.pages else context.new_page()
+        else:
+            print(f"[*] Đang sử dụng trình duyệt chạy ngầm (Headless={headless_mode})...")
+            browser = p.chromium.launch(headless=headless_mode)
+            context = browser.new_context()
+            page = context.new_page()
+
+        # Tối ưu: chặn tải hình ảnh, font, media không cần thiết để tăng tốc
+        setup_maps_resource_blocking(context)
+        print(f"[*] Đã bật chế độ tối ưu tốc độ (chặn ảnh/font/media)")
+
+        # ==================== BƯỚC 1: THU THẬP LINKS THEO QUERY ====================
+        if not step_1_completed:
+            for q_index in range(start_q_index, len(queries)):
+                if _interrupted:
+                    break
+                query = queries[q_index]
+
+                target_new_results_count = max_results - len(results)
+                if target_new_results_count <= 0 or len(place_urls) >= target_new_results_count:
+                    step_1_info["completed"] = True
+                    flag_data["current_step"] = "step_2_crawl_details"
+                    flag_data["processed_keys"] = list(processed_keys_set)
+                    save_worker_flag(flag_data, flag_file)
+                    break
+
+                print(f"\n  [{q_index + 1}/{len(queries)}] Đang quét: {query}")
+                search_url = f"https://www.google.com/maps/search/{query.replace(' ', '+')}"
+                goto_success = False
+                for retry in range(3):
+                    if _interrupted:
+                        break
+                    try:
+                        page.goto(search_url, wait_until="domcontentloaded", timeout=20000)
+                        goto_success = True
+                        break
+                    except Exception as goto_q_err:
+                        if retry < 2:
+                            print(f"  [!] ⚠️ Timeout/lỗi tải query '{query}' (20s), đang thử lại ({retry + 2}/3)...")
+                            time.sleep(2)
+                        else:
+                            print(f"  [!] ⚠️ Timeout tải trang tìm kiếm query '{query}' sau 3 lần thử (20s): {goto_q_err}")
+                if not goto_success:
+                    step_1_info["last_query_index"] = q_index
+                    step_1_info["last_query_text"] = query
+                    step_1_info["total_queries"] = len(queries)
+                    step_1_info["total_links_collected"] = len(place_urls)
+                    save_worker_flag(flag_data, flag_file)
+                    continue
+                time.sleep(2)
+
+                try:
+                    page.wait_for_selector('div[role="feed"]', timeout=8000)
+                except Exception:
+                    pass
+
+                no_change_count = 0
+                last_count = len(place_urls)
+
+                while len(place_urls) < target_new_results_count:
+                    if _interrupted:
+                        break
+                    links = page.locator('a[href*="/maps/place/"]').all()
+                    for link in links:
+                        try:
+                            href = link.get_attribute('href')
+                            if not href:
+                                continue
+                            key = extract_unique_key(href)
+                            if key and (key in existing_keys or key in session_keys or key in processed_keys_set):
+                                continue
+                            # Lọc sớm nếu tên trên URL đã chứa từ khóa bị cấm (nhà trọ, nhà khách, nhà nghỉ...)
+                            url_title = extract_title_from_url(href).lower()
+                            if url_title and any(ex in url_title for ex in EXCLUDE_KEYWORDS):
+                                continue
+                            if href not in place_urls:
+                                place_urls.append(href)
+                                if key:
+                                    session_keys.add(key)
+                        except Exception:
+                            continue
+
+                    current_count = len(place_urls)
+                    print(f"  Số liên kết mới: {current_count}/{target_new_results_count}")
+
+                    # Lưu links định kỳ mỗi LINKS_SAVE_EVERY links mới để phòng crash
+                    if current_count - last_links_saved_count >= LINKS_SAVE_EVERY:
+                        save_links_atomic(place_urls, links_file)
+                        last_links_saved_count = current_count
+                        print(f"  [Lưu] Đã lưu {current_count} links vào '{links_file}'")
+
+                    if current_count >= target_new_results_count:
+                        place_urls = place_urls[:target_new_results_count]
+                        break
+
+                    if current_count == last_count:
+                        no_change_count += 1
+                        if no_change_count >= 4:
+                            print("Khu vực này có vẻ đã hết kết quả.")
+                            break
+                    else:
+                        no_change_count = 0
+                        last_count = current_count
+
+                    feed_locator = page.locator('div[role="feed"]').first
+                    if feed_locator.count() > 0:
+                        try:
+                            page.evaluate('(el) => el.scrollTop = el.scrollHeight', feed_locator.element_handle())
+                        except Exception:
+                            page.keyboard.press('End')
+                    else:
+                        page.keyboard.press('End')
+
+                    page.evaluate("window.scrollBy(0, 3000)")
+                    time.sleep(1.2)
+
+                # Cập nhật cờ sau khi hoàn thành query này
+                step_1_info["last_query_index"] = q_index
+                step_1_info["last_query_text"] = query
+                step_1_info["total_queries"] = len(queries)
+                step_1_info["total_links_collected"] = len(place_urls)
+                save_worker_flag(flag_data, flag_file)
+
+            # Lưu links lần cuối trước khi crawl chi tiết
+            if place_urls:
+                save_links_atomic(place_urls, links_file)
+                print(f"  [Lưu] Đã lưu toàn bộ {len(place_urls)} links vào '{links_file}'")
+
+            if not _interrupted and (start_q_index >= len(queries) - 1 or len(place_urls) >= target_new_results_count or q_index >= len(queries) - 1):
+                step_1_info["completed"] = True
+                flag_data["current_step"] = "step_2_crawl_details"
+                flag_data["processed_keys"] = list(processed_keys_set)
+                save_worker_flag(flag_data, flag_file)
+                print(f"\n  [Flag_Worker] ✅ Worker {worker_id}: Đã hoàn tất Bước 1 ({len(place_urls)} links). Chuyển sang Bước 2!")
+
+        # ==================== BƯỚC 2: CRAWL CHI TIẾT TỪNG ĐỊA ĐIỂM ====================
+        flag_data["current_step"] = "step_2_crawl_details"
+        flag_data["processed_keys"] = list(processed_keys_set)
+        save_worker_flag(flag_data, flag_file)
+
+        start_link_index = max(0, step_2_info.get("last_link_index", -1) + 1)
+
+        print(f"\n{'='*60}")
+        print(f"  BƯỚC 2 - CRAWL CHI TIẾT TỪNG ĐỊA ĐIỂM (Worker {worker_id})")
+        print(f"  Tổng links: {len(place_urls)} | Bắt đầu từ link: #{start_link_index + 1}")
+        print(f"  Đã ghi nhận: {len(processed_keys_set)} keys đã xử lý | Đã lưu: {len(existing_records)} địa điểm")
+        print(f"  Tự động lưu cờ và checkpoint mỗi {FLAG_SAVE_EVERY_LINKS} links")
+        print(f"  Chế độ tối ưu: chỉ tải DOM, bỏ qua ảnh/font/media")
+        print(f"{'='*60}")
+
+        if start_link_index > 0:
+            print(f"  [Flag_Worker] 🚩 Cờ Worker {worker_id}: Phục hồi Bước 2 từ link #{start_link_index + 1}/{len(place_urls)} (Bỏ qua {start_link_index} links trước đó)")
+
+        links_processed_since_flag = 0
+
+        for i in range(start_link_index, len(place_urls)):
+            if _interrupted:
+                print(f"\n  [!] Dừng crawl do Ctrl+C. Đã thu thập {len(results)} kết quả.")
+                break
+
+            url = place_urls[i]
+            key = extract_unique_key(url)
+            if key and (key in existing_keys or key in processed_keys_set):
+                step_2_info["last_link_index"] = i
+                step_2_info["last_link_url"] = url
+                continue
+
+            try:
+                print(f"  [{i+1}/{len(place_urls)}] Đang crawl: {url[:80]}...")
+                goto_success = False
+                for retry in range(3):
+                    if _interrupted:
+                        break
+                    try:
+                        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                        goto_success = True
+                        break
+                    except Exception as goto_err:
+                        if retry < 2:
+                            print(f"  [{i+1}/{len(place_urls)}] ⚠️ Timeout tải trang (20s), đang thử lại ({retry + 2}/3)...")
+                            time.sleep(1.5)
+                        else:
+                            print(f"  [{i+1}/{len(place_urls)}] ⚠️ Lỗi/Timeout tải trang sau 3 lần thử (20s), bỏ qua...")
+                
+                if not goto_success:
+                    if key:
+                        processed_keys_set.add(key)
+                    links_processed_since_flag += 1
+                    step_2_info["last_link_index"] = i
+                    step_2_info["last_link_url"] = url
+                    if links_processed_since_flag >= FLAG_SAVE_EVERY_LINKS:
+                        flag_data["processed_keys"] = list(processed_keys_set)
+                        step_2_info["total_links"] = len(place_urls)
+                        step_2_info["total_saved_records"] = len(existing_records) + len(results)
+                        save_worker_flag(flag_data, flag_file)
+                        atomic_save(existing_records + results, output_file)
+                        links_processed_since_flag = 0
+                        print(f"\n  [Flag_Worker] 🚩 Đã lưu cờ Worker {worker_id}: Vị trí link {i+1}/{len(place_urls)} | Đã lưu {len(existing_records) + len(results)} địa điểm hợp lệ\n")
+                    continue
+
+                try:
+                    page.wait_for_selector('h1, .DUwDvf', timeout=4000)
+                except Exception:
+                    pass
+                time.sleep(0.3)
+
+                # Lấy tên địa điểm với 4 lớp dự phòng (Multi-layer Fallback để không bị N/A do nghẽn mạng)
+                title = ""
+                for sel in ['h1.DUwDvf', 'h1', 'div.DUwDvf', '.DUwDvf']:
+                    try:
+                        if page.locator(sel).count() > 0:
+                            t = clean_text(page.locator(sel).first.inner_text())
+                            if t and t.upper() != "N/A":
+                                title = t
+                                break
+                    except Exception:
+                        pass
+
+                # Dự phòng 1: Lấy từ tiêu đề trang trình duyệt (page.title)
+                if not title or title.upper() == "N/A":
+                    try:
+                        p_title = clean_text(page.title())
+                        if p_title:
+                            p_title = re.sub(r'\s*-\s*Google Maps.*$', '', p_title, flags=re.IGNORECASE).strip()
+                            if p_title and p_title.upper() != "N/A":
+                                title = p_title
+                    except Exception:
+                        pass
+
+                # Dự phòng 2: Giải mã trực tiếp từ đường dẫn Google Maps URL
+                if not title or title.upper() == "N/A":
+                    title = extract_title_from_url(url)
+
+                address_elements = page.locator('button[data-item-id^="address"]').all()
+                address_raw = address_elements[0].inner_text() if address_elements else "N/A"
+                address = clean_text(address_raw)
+
+                # Lấy SĐT: hỗ trợ nhiều số điện thoại và tách bằng ' - '
+                phone_elements = page.locator('button[data-item-id^="phone"]').all()
+                phone = ""
+                if phone_elements:
+                    phone_raw = phone_elements[0].inner_text()
+                    phone_parts = re.split(r'[\n,;/|]', phone_raw)
+                    cleaned_phones = []
+                    for part in phone_parts:
+                        p = re.sub(r'[^0-9+]', '', part.strip())
+                        if p and 9 <= len(p) <= 15:
+                            if p not in cleaned_phones:
+                                cleaned_phones.append(p)
+                    phone = " - ".join(cleaned_phones)
+
+                website_elements = page.locator(
+                    'a[data-item-id="authority"], a[aria-label*="Website"], a[aria-label*="Trang web"], '
+                    'a[aria-label*="website"], a[aria-label*="trang web"]'
+                ).all()
+                website = website_elements[0].get_attribute('href') if website_elements else ""
+
+                # Category/loại hình
+                category = extract_category(page)
+
+                # Lọc: chỉ lấy các địa điểm lưu trú hợp lệ
+                if not is_accommodation(title, category):
+                    print(f"  [{i+1}/{len(place_urls)}] Bỏ qua (không phải lưu trú): {title} ({category})")
+                    if key:
+                        processed_keys_set.add(key)
+                    links_processed_since_flag += 1
+                    step_2_info["last_link_index"] = i
+                    step_2_info["last_link_url"] = url
+                    if links_processed_since_flag >= FLAG_SAVE_EVERY_LINKS:
+                        flag_data["processed_keys"] = list(processed_keys_set)
+                        step_2_info["total_links"] = len(place_urls)
+                        step_2_info["total_saved_records"] = len(existing_records) + len(results)
+                        save_worker_flag(flag_data, flag_file)
+                        atomic_save(existing_records + results, output_file)
+                        links_processed_since_flag = 0
+                        print(f"\n  [Flag_Worker] 🚩 Đã lưu cờ Worker {worker_id}: Vị trí link {i+1}/{len(place_urls)} | Đã lưu {len(existing_records) + len(results)} địa điểm hợp lệ\n")
+                    continue
+
+                rating_text = (
+                    page.locator('div[role="img"][aria-label*="stars"], div[role="img"][aria-label*="sao"]')
+                    .first.get_attribute('aria-label')
+                    if page.locator('div[role="img"][aria-label*="stars"], div[role="img"][aria-label*="sao"]').count() > 0
+                    else ""
+                )
+                rating_match = re.search(r'(\d+[\.,]\d+|\d+)', rating_text)
+                if rating_match:
+                    rating_val = rating_match.group(1).replace(',', '.')
+                    rating = f"{float(rating_val):.1f}"
+                else:
+                    rating = ""
+
+                place_id = extract_place_id(url)
+                item_url = f"https://www.google.com/maps/search/?api=1&query={title.replace(' ', '%20')}&query_place_id={place_id}" if place_id else url
+
+                final_key = extract_unique_key(item_url)
+                if final_key and (final_key in existing_keys or final_key in processed_keys_set):
+                    print(f"  [{i+1}/{len(place_urls)}] Bỏ qua (trùng URL): {item_url[:80]}...")
+                    if key:
+                        processed_keys_set.add(key)
+                    if final_key:
+                        processed_keys_set.add(final_key)
+                    links_processed_since_flag += 1
+                    step_2_info["last_link_index"] = i
+                    step_2_info["last_link_url"] = url
+                    if links_processed_since_flag >= FLAG_SAVE_EVERY_LINKS:
+                        flag_data["processed_keys"] = list(processed_keys_set)
+                        step_2_info["total_links"] = len(place_urls)
+                        step_2_info["total_saved_records"] = len(existing_records) + len(results)
+                        save_worker_flag(flag_data, flag_file)
+                        atomic_save(existing_records + results, output_file)
+                        links_processed_since_flag = 0
+                        print(f"\n  [Flag_Worker] 🚩 Đã lưu cờ Worker {worker_id}: Vị trí link {i+1}/{len(place_urls)} | Đã lưu {len(existing_records) + len(results)} địa điểm hợp lệ\n")
+                    continue
+
+                item = {
+                    "stt": len(existing_records) + len(results) + 1,
+                    "title": title,
+                    "cuisineType": category,   # loại hình tiệm, lấy trực tiếp từ Google Maps
+                    "email": "",
+                    "phone": phone,
+                    "address": address,
+                    "url": item_url,
+                    "totalScore": rating,
+                    "website": website,
+                    "facebook": "",
+                    "instagram": "",
+                    "source": "",
+                }
+
+                results.append(item)
+                if key:
+                    processed_keys_set.add(key)
+                if final_key:
+                    existing_keys.add(final_key)
+                    processed_keys_set.add(final_key)
+
+                cat_str = f" [{category}]" if category else " [N/A]"
+                phone_str = f" - {phone}" if phone else ""
+                print(f"  [{i+1}/{len(place_urls)}] #{len(results)}: {title}{cat_str}{phone_str}")
+
+                links_processed_since_flag += 1
+                step_2_info["last_link_index"] = i
+                step_2_info["last_link_url"] = url
+
+                # Lưu cờ và checkpoint mỗi FLAG_SAVE_EVERY_LINKS
+                if links_processed_since_flag >= FLAG_SAVE_EVERY_LINKS:
+                    try:
+                        atomic_save(existing_records + results, output_file)
+                        flag_data["processed_keys"] = list(processed_keys_set)
+                        step_2_info["total_links"] = len(place_urls)
+                        step_2_info["total_saved_records"] = len(existing_records) + len(results)
+                        save_worker_flag(flag_data, flag_file)
+                        links_processed_since_flag = 0
+                        print(f"\n  [Flag_Worker] 🚩 Đã lưu cờ Worker {worker_id}: Vị trí link {i+1}/{len(place_urls)} | Đã lưu {len(existing_records) + len(results)} địa điểm hợp lệ\n")
+                    except Exception as save_err:
+                        print(f"[!] Lỗi khi lưu checkpoint/cờ: {save_err}")
+
+            except Exception as e:
+                print(f"Lỗi khi crawl #{i+1}: {e}")
+                if key:
+                    processed_keys_set.add(key)
+                links_processed_since_flag += 1
+                step_2_info["last_link_index"] = i
+                step_2_info["last_link_url"] = url
+                continue
+
+        if USE_MY_CHROME_PROFILE:
+            context.close()
+        else:
+            browser.close()
+
+    all_results = existing_records + results
+
+    for idx, item in enumerate(all_results):
+        item["stt"] = idx + 1
+        if "title" in item:
+            item["title"] = clean_text(item["title"])
+        if "address" in item:
+            item["address"] = clean_text(item["address"])
+        if "phone" in item and item["phone"]:
+            if ' - ' in item["phone"]:
+                parts = item["phone"].split(' - ')
+                cleaned_parts = [re.sub(r'[^0-9+]', '', p) for p in parts if p.strip()]
+                item["phone"] = ' - '.join(cleaned_parts)
+            else:
+                item["phone"] = re.sub(r'[^0-9+]', '', item["phone"])
+
+    # Luôn lưu links nếu bị ngắt giữa chừng (Ctrl+C)
+    if _interrupted and place_urls:
+        save_links_atomic(place_urls, links_file)
+        print(f"  [Lưu] Đã lưu {len(place_urls)} links vào '{links_file}'")
+
+    atomic_save(all_results, output_file)
+
+    # Lưu cờ trạng thái kết thúc phiên
+    flag_data["processed_keys"] = list(processed_keys_set)
+    step_2_info["total_links"] = len(place_urls)
+    step_2_info["total_saved_records"] = len(all_results)
+    if not _interrupted:
+        step_2_info["completed"] = True
+        flag_data["current_step"] = "completed"
+    save_worker_flag(flag_data, flag_file)
+
+    if _interrupted:
+        print(f"\n{'='*60}")
+        print(f"  [!] ĐÃ LƯU DỮ LIỆU & CỜ SAU KHI NGẮT (Ctrl+C)")
+        print(f"  Cờ lưu tại: '{flag_file}'")
+        print(f"  Kết quả đã crawl: {len(results)} địa điểm")
+        print(f"  Tổng trong '{output_file}': {len(all_results)} địa điểm")
+        print(f"  Links còn lại: {len(place_urls)} (lưu tại '{links_file}')")
+        print(f"  → Chạy lại để tiếp tục từ vị trí cờ đã lưu!")
+        print(f"{'='*60}")
+    else:
+        print(f"\n{'='*60}")
+        print(f"  HOÀN THÀNH CRAWL!")
+        print(f"  Kết quả mới: {len(results)} địa điểm")
+        print(f"  Tổng trong '{output_file}': {len(all_results)} địa điểm")
+        print(f"  [Flag_Worker] Cờ hoàn thành đã được ghi vào '{flag_file}'")
+        print(f"  [Lưu ý] File links tạm ở {links_file} vẫn được giữ lại theo yêu cầu.")
+        print(f"{'='*60}")
+
+    # Đánh dấu hoàn thành (chỉ khi không bị ngắt)
+    if not _interrupted:
+        try:
+            with open(output_file + ".done", "w", encoding="utf-8") as f:
+                json.dump({"new_results": len(results), "total": len(all_results)}, f)
+        except Exception as e:
+            print(f"[!] Không ghi được file .done: {e}")
+
+    # Khôi phục signal handler cũ
+    signal.signal(signal.SIGINT, old_signal_handler)
+
+    return all_results
+
+
+def build_full_query_list(exclude_areas=None):
+    """
+    Xây dựng danh sách query tìm kiếm cơ sở lưu trú cho 3 tỉnh:
+    1. Tỉnh Hòa Bình (Neo bằng 'Hòa Bình') - 10 đơn vị hành chính
+    2. Tỉnh Vĩnh Phúc (Neo bằng 'Vĩnh Phúc') - 9 đơn vị hành chính
+    3. Tỉnh Phú Thọ (Neo bằng 'Phú Thọ') - 13 đơn vị hành chính
+    exclude_areas: tập hợp tên khu vực muốn BỎ QUA.
+    """
+    exclude_areas = set(exclude_areas or [])
+
+    # 1. Các khu vực thuộc tỉnh Hòa Bình -> Neo bằng "Hòa Bình"
+    hoabinh_areas = [
+# --- Tỉnh Hòa Bình (Tổng quan & Du lịch) ---
+        "Hòa Bình", "Tỉnh Hòa Bình", "Thành phố Hòa Bình", "TP Hòa Bình",
+        "Thủy điện Hòa Bình", "Hồ Hòa Bình",
+
+        # --- Thành phố Hòa Bình (12 phường, 7 xã) ---
+        "Thành phố Hòa Bình Hòa Bình", "TP Hòa Bình Hòa Bình",
+        # 12 phường:
+        "Phường Dân Chủ TP Hòa Bình", "Phường Dân Chủ Hòa Bình",
+        "Phường Đồng Tiến TP Hòa Bình", "Phường Đồng Tiến Hòa Bình",
+        "Phường Hữu Nghị TP Hòa Bình", "Phường Hữu Nghị Hòa Bình",
+        "Phường Kỳ Sơn TP Hòa Bình", "Phường Kỳ Sơn Hòa Bình",
+        "Phường Phương Lâm TP Hòa Bình", "Phường Phương Lâm Hòa Bình",
+        "Phường Quỳnh Lâm TP Hòa Bình", "Phường Quỳnh Lâm Hòa Bình",
+        "Phường Tân Hòa TP Hòa Bình", "Phường Tân Hòa Hòa Bình",
+        "Phường Tân Thịnh TP Hòa Bình", "Phường Tân Thịnh Hòa Bình",
+        "Phường Thái Bình TP Hòa Bình", "Phường Thái Bình Hòa Bình",
+        "Phường Thịnh Lang TP Hòa Bình", "Phường Thịnh Lang Hòa Bình",
+        "Phường Thống Nhất TP Hòa Bình", "Phường Thống Nhất Hòa Bình",
+        "Phường Trung Minh TP Hòa Bình", "Phường Trung Minh Hòa Bình",
+        # 7 xã:
+        "Xã Độc Lập TP Hòa Bình", "Xã Độc Lập Hòa Bình",
+        "Xã Hòa Bình TP Hòa Bình", "Xã Hòa Bình Hòa Bình",
+        "Xã Hợp Thành TP Hòa Bình", "Xã Hợp Thành Hòa Bình",
+        "Xã Mông Hóa TP Hòa Bình", "Xã Mông Hóa Hòa Bình",
+        "Xã Quang Tiến TP Hòa Bình", "Xã Quang Tiến Hòa Bình",
+        "Xã Thịnh Minh TP Hòa Bình", "Xã Thịnh Minh Hòa Bình",
+        "Xã Yên Mông TP Hòa Bình", "Xã Yên Mông Hòa Bình",
+
+        # --- Thị xã Yên Thủy (1 thị trấn, 10 xã) ---
+        "Thị xã Yên Thủy", "Huyện Yên Thủy", "Yên Thủy Hòa Bình", "Huyện Yên Thủy Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Hàng Trạm Yên Thủy Hòa Bình", "Thị trấn Hàng Trạm Hòa Bình",
+        # 10 xã:
+        "Xã Bảo Hiệu Yên Thủy Hòa Bình", "Xã Bảo Hiệu Hòa Bình",
+        "Xã Đa Phúc Yên Thủy Hòa Bình", "Xã Đa Phúc Hòa Bình",
+        "Xã Đoàn Kết Yên Thủy Hòa Bình", "Xã Đoàn Kết Yên Thủy",
+        "Xã Hữu Lợi Yên Thủy Hòa Bình", "Xã Hữu Lợi Hòa Bình",
+        "Xã Lạc Lương Yên Thủy Hòa Bình", "Xã Lạc Lương Hòa Bình",
+        "Xã Lạc Sỹ Yên Thủy Hòa Bình", "Xã Lạc Sỹ Hòa Bình",
+        "Xã Lạc Thịnh Yên Thủy Hòa Bình", "Xã Lạc Thịnh Hòa Bình",
+        "Xã Ngọc Lương Yên Thủy Hòa Bình", "Xã Ngọc Lương Hòa Bình",
+        "Xã Phú Lai Yên Thủy Hòa Bình", "Xã Phú Lai Hòa Bình",
+        "Xã Yên Trị Yên Thủy Hòa Bình", "Xã Yên Trị Hòa Bình",
+
+        # --- Huyện Cao Phong (1 thị trấn, 9 xã) ---
+        "Huyện Cao Phong", "Cao Phong Hòa Bình", "Huyện Cao Phong Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Cao Phong Cao Phong Hòa Bình", "Thị trấn Cao Phong Hòa Bình",
+        # 9 xã:
+        "Xã Bắc Phong Cao Phong Hòa Bình", "Xã Bắc Phong Hòa Bình",
+        "Xã Bình Thanh Cao Phong Hòa Bình", "Xã Bình Thanh Hòa Bình",
+        "Xã Dũng Phong Cao Phong Hòa Bình", "Xã Dũng Phong Hòa Bình",
+        "Xã Hợp Phong Cao Phong Hòa Bình", "Xã Hợp Phong Hòa Bình",
+        "Xã Nam Phong Cao Phong Hòa Bình", "Xã Nam Phong Hòa Bình",
+        "Xã Tây Phong Cao Phong Hòa Bình", "Xã Tây Phong Hòa Bình",
+        "Xã Thạch Yên Cao Phong Hòa Bình", "Xã Thạch Yên Hòa Bình",
+        "Xã Thu Phong Cao Phong Hòa Bình", "Xã Thu Phong Hòa Bình",
+        "Xã Thung Nai Cao Phong Hòa Bình", "Xã Thung Nai Hòa Bình", "Thung Nai Hòa Bình", "Hồ Thung Nai Hòa Bình",
+
+        # --- Huyện Đà Bắc (1 thị trấn, 16 xã) ---
+        "Huyện Đà Bắc", "Đà Bắc Hòa Bình", "Huyện Đà Bắc Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Đà Bắc Đà Bắc Hòa Bình", "Thị trấn Đà Bắc Hòa Bình",
+        # 16 xã:
+        "Xã Cao Sơn Đà Bắc Hòa Bình", "Xã Cao Sơn Đà Bắc",
+        "Xã Đoàn Kết Đà Bắc Hòa Bình", "Xã Đoàn Kết Đà Bắc",
+        "Xã Đồng Chum Đà Bắc Hòa Bình", "Xã Đồng Chum Hòa Bình",
+        "Xã Đồng Ruộng Đà Bắc Hòa Bình", "Xã Đồng Ruộng Hòa Bình",
+        "Xã Giáp Đắt Đà Bắc Hòa Bình", "Xã Giáp Đắt Hòa Bình",
+        "Xã Hiền Lương Đà Bắc Hòa Bình", "Xã Hiền Lương Hòa Bình",
+        "Xã Mường Chiềng Đà Bắc Hòa Bình", "Xã Mường Chiềng Hòa Bình",
+        "Xã Nánh Nghê Đà Bắc Hòa Bình", "Xã Nánh Nghê Hòa Bình",
+        "Xã Tân Minh Đà Bắc Hòa Bình", "Xã Tân Minh Đà Bắc",
+        "Xã Tân Pheo Đà Bắc Hòa Bình", "Xã Tân Pheo Hòa Bình",
+        "Xã Tiền Phong Đà Bắc Hòa Bình", "Xã Tiền Phong Hòa Bình",
+        "Xã Toàn Sơn Đà Bắc Hòa Bình", "Xã Toàn Sơn Hòa Bình",
+        "Xã Trung Thành Đà Bắc Hòa Bình", "Xã Trung Thành Hòa Bình",
+        "Xã Tú Lý Đà Bắc Hòa Bình", "Xã Tú Lý Hòa Bình",
+        "Xã Vầy Nưa Đà Bắc Hòa Bình", "Xã Vầy Nưa Hòa Bình",
+        "Xã Yên Hòa Đà Bắc Hòa Bình", "Xã Yên Hòa Hòa Bình",
+
+        # --- Huyện Kim Bôi (1 thị trấn, 16 xã) ---
+        "Huyện Kim Bôi", "Kim Bôi Hòa Bình", "Huyện Kim Bôi Hòa Bình", "Khoáng nóng Kim Bôi Hòa Bình", "Serena Resort Kim Bôi",
+        # 1 thị trấn:
+        "Thị trấn Bo Kim Bôi Hòa Bình", "Thị trấn Bo Hòa Bình",
+        # 16 xã:
+        "Xã Bình Sơn Kim Bôi Hòa Bình", "Xã Bình Sơn Hòa Bình",
+        "Xã Cuối Hạ Kim Bôi Hòa Bình", "Xã Cuối Hạ Hòa Bình",
+        "Xã Đông Bắc Kim Bôi Hòa Bình", "Xã Đông Bắc Hòa Bình",
+        "Xã Đú Sáng Kim Bôi Hòa Bình", "Xã Đú Sáng Hòa Bình",
+        "Xã Hợp Tiến Kim Bôi Hòa Bình", "Xã Hợp Tiến Hòa Bình",
+        "Xã Hùng Sơn Kim Bôi Hòa Bình", "Xã Hùng Sơn Hòa Bình",
+        "Xã Kim Bôi Kim Bôi Hòa Bình", "Xã Kim Bôi Hòa Bình",
+        "Xã Kim Lập Kim Bôi Hòa Bình", "Xã Kim Lập Hòa Bình",
+        "Xã Mỵ Hòa Kim Bôi Hòa Bình", "Xã Mỵ Hòa Hòa Bình",
+        "Xã Nam Thượng Kim Bôi Hòa Bình", "Xã Nam Thượng Hòa Bình",
+        "Xã Nuông Dăm Kim Bôi Hòa Bình", "Xã Nuông Dăm Hòa Bình",
+        "Xã Sào Báy Kim Bôi Hòa Bình", "Xã Sào Báy Hòa Bình",
+        "Xã Tú Sơn Kim Bôi Hòa Bình", "Xã Tú Sơn Hòa Bình",
+        "Xã Vĩnh Đồng Kim Bôi Hòa Bình", "Xã Vĩnh Đồng Hòa Bình",
+        "Xã Vĩnh Tiến Kim Bôi Hòa Bình", "Xã Vĩnh Tiến Hòa Bình",
+        "Xã Xuân Thủy Kim Bôi Hòa Bình", "Xã Xuân Thủy Hòa Bình",
+
+        # --- Huyện Lạc Sơn (1 thị trấn, 23 xã) ---
+        "Huyện Lạc Sơn", "Lạc Sơn Hòa Bình", "Huyện Lạc Sơn Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Vụ Bản Lạc Sơn Hòa Bình", "Thị trấn Vụ Bản Hòa Bình",
+        # 23 xã:
+        "Xã Ân Nghĩa Lạc Sơn Hòa Bình", "Xã Ân Nghĩa Hòa Bình",
+        "Xã Bình Hẻm Lạc Sơn Hòa Bình", "Xã Bình Hẻm Hòa Bình",
+        "Xã Chí Đạo Lạc Sơn Hòa Bình", "Xã Chí Đạo Hòa Bình",
+        "Xã Định Cư Lạc Sơn Hòa Bình", "Xã Định Cư Hòa Bình",
+        "Xã Hương Nhượng Lạc Sơn Hòa Bình", "Xã Hương Nhượng Hòa Bình",
+        "Xã Miền Đồi Lạc Sơn Hòa Bình", "Xã Miền Đồi Hòa Bình",
+        "Xã Mỹ Thành Lạc Sơn Hòa Bình", "Xã Mỹ Thành Hòa Bình",
+        "Xã Ngọc Sơn Lạc Sơn Hòa Bình", "Xã Ngọc Sơn Hòa Bình",
+        "Xã Ngọc Lâu Lạc Sơn Hòa Bình", "Xã Ngọc Lâu Hòa Bình",
+        "Xã Nhân Nghĩa Lạc Sơn Hòa Bình", "Xã Nhân Nghĩa Hòa Bình",
+        "Xã Quý Hòa Lạc Sơn Hòa Bình", "Xã Quý Hòa Hòa Bình",
+        "Xã Quyết Thắng Lạc Sơn Hòa Bình", "Xã Quyết Thắng Hòa Bình",
+        "Xã Tân Lập Lạc Sơn Hòa Bình", "Xã Tân Lập Hòa Bình",
+        "Xã Tân Mỹ Lạc Sơn Hòa Bình", "Xã Tân Mỹ Hòa Bình",
+        "Xã Thượng Cốc Lạc Sơn Hòa Bình", "Xã Thượng Cốc Hòa Bình",
+        "Xã Tuân Đạo Lạc Sơn Hòa Bình", "Xã Tuân Đạo Hòa Bình",
+        "Xã Tự Do Lạc Sơn Hòa Bình", "Xã Tự Do Hòa Bình",
+        "Xã Văn Nghĩa Lạc Sơn Hòa Bình", "Xã Văn Nghĩa Hòa Bình",
+        "Xã Văn Sơn Lạc Sơn Hòa Bình", "Xã Văn Sơn Hòa Bình",
+        "Xã Vũ Bình Lạc Sơn Hòa Bình", "Xã Vũ Bình Hòa Bình",
+        "Xã Xuất Hóa Lạc Sơn Hòa Bình", "Xã Xuất Hóa Hòa Bình",
+        "Xã Yên Nghiệp Lạc Sơn Hòa Bình", "Xã Yên Nghiệp Hòa Bình",
+        "Xã Yên Phú Lạc Sơn Hòa Bình", "Xã Yên Phú Hòa Bình",
+
+        # --- Huyện Lạc Thủy (2 thị trấn, 8 xã) ---
+        "Huyện Lạc Thủy", "Lạc Thủy Hòa Bình", "Huyện Lạc Thủy Hòa Bình",
+        # 2 thị trấn:
+        "Thị trấn Chi Nê Lạc Thủy Hòa Bình", "Thị trấn Chi Nê Hòa Bình",
+        "Thị trấn Ba Hàng Đồi Lạc Thủy Hòa Bình", "Thị trấn Ba Hàng Đồi Hòa Bình",
+        # 8 xã:
+        "Xã An Bình Lạc Thủy Hòa Bình", "Xã An Bình Hòa Bình",
+        "Xã Đồng Tâm Lạc Thủy Hòa Bình", "Xã Đồng Tâm Hòa Bình",
+        "Xã Hưng Thi Lạc Thủy Hòa Bình", "Xã Hưng Thi Hòa Bình",
+        "Xã Khoan Dụ Lạc Thủy Hòa Bình", "Xã Khoan Dụ Hòa Bình",
+        "Xã Phú Nghĩa Lạc Thủy Hòa Bình", "Xã Phú Nghĩa Hòa Bình",
+        "Xã Phú Thành Lạc Thủy Hòa Bình", "Xã Phú Thành Hòa Bình",
+        "Xã Thống Nhất Lạc Thủy Hòa Bình", "Xã Thống Nhất Lạc Thủy",
+        "Xã Yên Bồng Lạc Thủy Hòa Bình", "Xã Yên Bồng Hòa Bình",
+        # Di tích Chùa Tiên:
+        "Chùa Tiên Lạc Thủy Hòa Bình", "Chùa Tiên Hòa Bình",
+
+        # --- Huyện Lương Sơn (1 thị trấn, 10 xã) ---
+        "Huyện Lương Sơn", "Lương Sơn Hòa Bình", "Huyện Lương Sơn Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Lương Sơn Lương Sơn Hòa Bình", "Thị trấn Lương Sơn Hòa Bình",
+        # 10 xã:
+        "Xã Cao Dương Lương Sơn Hòa Bình", "Xã Cao Dương Hòa Bình",
+        "Xã Cao Sơn Lương Sơn Hòa Bình", "Xã Cao Sơn Lương Sơn",
+        "Xã Cư Yên Lương Sơn Hòa Bình", "Xã Cư Yên Hòa Bình",
+        "Xã Hòa Sơn Lương Sơn Hòa Bình", "Xã Hòa Sơn Hòa Bình",
+        "Xã Lâm Sơn Lương Sơn Hòa Bình", "Xã Lâm Sơn Hòa Bình",
+        "Xã Liên Sơn Lương Sơn Hòa Bình", "Xã Liên Sơn Hòa Bình",
+        "Xã Nhuận Trạch Lương Sơn Hòa Bình", "Xã Nhuận Trạch Hòa Bình",
+        "Xã Tân Vinh Lương Sơn Hòa Bình", "Xã Tân Vinh Hòa Bình",
+        "Xã Thanh Cao Lương Sơn Hòa Bình", "Xã Thanh Cao Hòa Bình",
+        "Xã Thanh Sơn Lương Sơn Hòa Bình", "Xã Thanh Sơn Lương Sơn",
+
+        # --- Huyện Mai Châu (1 thị trấn, 15 xã) ---
+        "Huyện Mai Châu", "Mai Châu Hòa Bình", "Huyện Mai Châu Hòa Bình", "Bản Lác Mai Châu Hòa Bình", "Bản Lác Mai Châu",
+        "Bản Pom Coọng Mai Châu", "Đèo Thung Khe Hòa Bình", "Thung lũng Mai Châu Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Mai Châu Mai Châu Hòa Bình", "Thị trấn Mai Châu Hòa Bình",
+        # 15 xã:
+        "Xã Bao La Mai Châu Hòa Bình", "Xã Bao La Hòa Bình",
+        "Xã Chiềng Châu Mai Châu Hòa Bình", "Xã Chiềng Châu Hòa Bình",
+        "Xã Cun Pheo Mai Châu Hòa Bình", "Xã Cun Pheo Hòa Bình",
+        "Xã Đồng Tân Mai Châu Hòa Bình", "Xã Đồng Tân Hòa Bình",
+        "Xã Hang Kia Mai Châu Hòa Bình", "Xã Hang Kia Hòa Bình",
+        "Xã Mai Hạ Mai Châu Hòa Bình", "Xã Mai Hạ Hòa Bình",
+        "Xã Mai Hịch Mai Châu Hòa Bình", "Xã Mai Hịch Hòa Bình",
+        "Xã Nà Phòn Mai Châu Hòa Bình", "Xã Nà Phòn Hòa Bình",
+        "Xã Pà Cò Mai Châu Hòa Bình", "Xã Pà Cò Hòa Bình",
+        "Xã Sơn Thủy Mai Châu Hòa Bình", "Xã Sơn Thủy Hòa Bình",
+        "Xã Tân Thành Mai Châu Hòa Bình", "Xã Tân Thành Hòa Bình",
+        "Xã Thành Sơn Mai Châu Hòa Bình", "Xã Thành Sơn Hòa Bình",
+        "Xã Tòng Đậu Mai Châu Hòa Bình", "Xã Tòng Đậu Hòa Bình",
+        "Xã Vạn Mai Mai Châu Hòa Bình", "Xã Vạn Mai Hòa Bình",
+        "Xã Xăm Khòe Mai Châu Hòa Bình", "Xã Xăm Khòe Hòa Bình",
+
+        # --- Huyện Tân Lạc (1 thị trấn, 15 xã) ---
+        "Huyện Tân Lạc", "Tân Lạc Hòa Bình", "Huyện Tân Lạc Hòa Bình", "Đèo Đá Trắng Hòa Bình", "Lũng Vân Tân Lạc Hòa Bình",
+        # 1 thị trấn:
+        "Thị trấn Mãn Đức Tân Lạc Hòa Bình", "Thị trấn Mãn Đức Hòa Bình",
+        # 15 xã:
+        "Xã Đông Lai Tân Lạc Hòa Bình", "Xã Đông Lai Hòa Bình",
+        "Xã Gia Mô Tân Lạc Hòa Bình", "Xã Gia Mô Hòa Bình",
+        "Xã Lỗ Sơn Tân Lạc Hòa Bình", "Xã Lỗ Sơn Hòa Bình",
+        "Xã Mỹ Hòa Tân Lạc Hòa Bình", "Xã Mỹ Hòa Hòa Bình",
+        "Xã Ngọc Mỹ Tân Lạc Hòa Bình", "Xã Ngọc Mỹ Tân Lạc",
+        "Xã Ngổ Luông Tân Lạc Hòa Bình", "Xã Ngổ Luông Hòa Bình",
+        "Xã Nhân Mỹ Tân Lạc Hòa Bình", "Xã Nhân Mỹ Hòa Bình",
+        "Xã Phong Phú Tân Lạc Hòa Bình", "Xã Phong Phú Hòa Bình",
+        "Xã Phú Cường Tân Lạc Hòa Bình", "Xã Phú Cường Hòa Bình",
+        "Xã Phú Vinh Tân Lạc Hòa Bình", "Xã Phú Vinh Hòa Bình",
+        "Xã Quyết Chiến Tân Lạc Hòa Bình", "Xã Quyết Chiến Hòa Bình",
+        "Xã Suối Hoa Tân Lạc Hòa Bình", "Xã Suối Hoa Hòa Bình",
+        "Xã Thanh Hối Tân Lạc Hòa Bình", "Xã Thanh Hối Hòa Bình",
+        "Xã Tử Nê Tân Lạc Hòa Bình", "Xã Tử Nê Hòa Bình",
+        "Xã Vân Sơn Tân Lạc Hòa Bình", "Xã Vân Sơn Hòa Bình",
+    ]
+
+    # 2. Các khu vực thuộc tỉnh Vĩnh Phúc -> Neo bằng "Vĩnh Phúc"
+    vinhphuc_areas = [
+# --- Tỉnh Vĩnh Phúc (Tổng quan & Du lịch) ---
+        "Vĩnh Phúc", "Tỉnh Vĩnh Phúc", "Thành phố Vĩnh Yên", "TP Vĩnh Yên",
+        "Khu du lịch Tam Đảo", "Hồ Đại Lải Vĩnh Phúc", "Tây Thiên Vĩnh Phúc",
+
+        # --- Thành phố Vĩnh Yên (8 phường, 1 xã) ---
+        "Thành phố Vĩnh Yên Vĩnh Phúc", "TP Vĩnh Yên Vĩnh Phúc",
+        # 8 phường:
+        "Phường Định Trung TP Vĩnh Yên Vĩnh Phúc", "Phường Định Trung Vĩnh Phúc",
+        "Phường Đống Đa TP Vĩnh Yên Vĩnh Phúc", "Phường Đống Đa Vĩnh Phúc",
+        "Phường Đồng Tâm TP Vĩnh Yên Vĩnh Phúc", "Phường Đồng Tâm Vĩnh Phúc",
+        "Phường Hội Hợp TP Vĩnh Yên Vĩnh Phúc", "Phường Hội Hợp Vĩnh Phúc",
+        "Phường Khai Quang TP Vĩnh Yên Vĩnh Phúc", "Phường Khai Quang Vĩnh Phúc",
+        "Phường Liên Bảo TP Vĩnh Yên Vĩnh Phúc", "Phường Liên Bảo Vĩnh Phúc",
+        "Phường Ngô Quyền TP Vĩnh Yên Vĩnh Phúc", "Phường Ngô Quyền Vĩnh Phúc",
+        "Phường Tích Sơn TP Vĩnh Yên Vĩnh Phúc", "Phường Tích Sơn Vĩnh Phúc",
+        # 1 xã:
+        "Xã Thanh Trù TP Vĩnh Yên Vĩnh Phúc", "Xã Thanh Trù Vĩnh Phúc",
+        # Điểm đến Vĩnh Yên:
+        "Đầm Vạc Vĩnh Yên Vĩnh Phúc", "Sân Golf Đầm Vạc Vĩnh Phúc",
+
+        # --- Thành phố Phúc Yên (7 phường, 2 xã) ---
+        "Thành phố Phúc Yên", "TP Phúc Yên", "Phúc Yên Vĩnh Phúc", "Thành phố Phúc Yên Vĩnh Phúc", "TP Phúc Yên Vĩnh Phúc",
+        # 7 phường:
+        "Phường Đồng Xuân TP Phúc Yên Vĩnh Phúc", "Phường Đồng Xuân Vĩnh Phúc",
+        "Phường Hai Bà Trưng TP Phúc Yên Vĩnh Phúc", "Phường Hai Bà Trưng Vĩnh Phúc",
+        "Phường Hùng Vương TP Phúc Yên Vĩnh Phúc", "Phường Hùng Vương Phúc Yên Vĩnh Phúc",
+        "Phường Nam Viêm TP Phúc Yên Vĩnh Phúc", "Phường Nam Viêm Vĩnh Phúc",
+        "Phường Phúc Thắng TP Phúc Yên Vĩnh Phúc", "Phường Phúc Thắng Vĩnh Phúc",
+        "Phường Tiền Châu TP Phúc Yên Vĩnh Phúc", "Phường Tiền Châu Vĩnh Phúc",
+        "Phường Xuân Hòa TP Phúc Yên Vĩnh Phúc", "Phường Xuân Hòa Vĩnh Phúc",
+        # 2 xã:
+        "Xã Cao Minh TP Phúc Yên Vĩnh Phúc", "Xã Cao Minh Vĩnh Phúc",
+        "Xã Ngọc Thanh TP Phúc Yên Vĩnh Phúc", "Xã Ngọc Thanh Vĩnh Phúc",
+        # Khu nghỉ dưỡng Đại Lải:
+        "Flamingo Đại Lải Vĩnh Phúc", "Flamingo Đại Lải Resort", "Hồ Đại Lải Phúc Yên",
+
+        # --- Huyện Bình Xuyên (5 thị trấn, 8 xã) ---
+        "Huyện Bình Xuyên", "Bình Xuyên Vĩnh Phúc", "Huyện Bình Xuyên Vĩnh Phúc",
+        # 5 thị trấn:
+        "Thị trấn Hương Canh Bình Xuyên Vĩnh Phúc", "Thị trấn Hương Canh Vĩnh Phúc",
+        "Thị trấn Bá Hiến Bình Xuyên Vĩnh Phúc", "Thị trấn Bá Hiến Vĩnh Phúc",
+        "Thị trấn Đạo Đức Bình Xuyên Vĩnh Phúc", "Thị trấn Đạo Đức Vĩnh Phúc",
+        "Thị trấn Gia Khánh Bình Xuyên Vĩnh Phúc", "Thị trấn Gia Khánh Vĩnh Phúc",
+        "Thị trấn Thanh Lãng Bình Xuyên Vĩnh Phúc", "Thị trấn Thanh Lãng Vĩnh Phúc",
+        # 8 xã:
+        "Xã Hương Sơn Bình Xuyên Vĩnh Phúc", "Xã Hương Sơn Vĩnh Phúc",
+        "Xã Phú Xuân Bình Xuyên Vĩnh Phúc", "Xã Phú Xuân Vĩnh Phúc",
+        "Xã Quất Lưu Bình Xuyên Vĩnh Phúc", "Xã Quất Lưu Vĩnh Phúc",
+        "Xã Sơn Lôi Bình Xuyên Vĩnh Phúc", "Xã Sơn Lôi Vĩnh Phúc",
+        "Xã Tam Hợp Bình Xuyên Vĩnh Phúc", "Xã Tam Hợp Vĩnh Phúc",
+        "Xã Tân Phong Bình Xuyên Vĩnh Phúc", "Xã Tân Phong Vĩnh Phúc",
+        "Xã Thiện Kế Bình Xuyên Vĩnh Phúc", "Xã Thiện Kế Vĩnh Phúc",
+        "Xã Trung Mỹ Bình Xuyên Vĩnh Phúc", "Xã Trung Mỹ Vĩnh Phúc",
+
+        # --- Huyện Lập Thạch (2 thị trấn, 17 xã) ---
+        "Huyện Lập Thạch", "Lập Thạch Vĩnh Phúc", "Huyện Lập Thạch Vĩnh Phúc",
+        # 2 thị trấn:
+        "Thị trấn Lập Thạch Lập Thạch Vĩnh Phúc", "Thị trấn Lập Thạch Vĩnh Phúc",
+        "Thị trấn Hoa Sơn Lập Thạch Vĩnh Phúc", "Thị trấn Hoa Sơn Vĩnh Phúc",
+        # 17 xã:
+        "Xã Bàn Giản Lập Thạch Vĩnh Phúc", "Xã Bàn Giản Vĩnh Phúc",
+        "Xã Bắc Bình Lập Thạch Vĩnh Phúc", "Xã Bắc Bình Vĩnh Phúc",
+        "Xã Đồng Ích Lập Thạch Vĩnh Phúc", "Xã Đồng Ích Vĩnh Phúc",
+        "Xã Hợp Lý Lập Thạch Vĩnh Phúc", "Xã Hợp Lý Lập Thạch",
+        "Xã Liên Hòa Lập Thạch Vĩnh Phúc", "Xã Liên Hòa Vĩnh Phúc",
+        "Xã Liễn Sơn Lập Thạch Vĩnh Phúc", "Xã Liễn Sơn Vĩnh Phúc",
+        "Xã Ngọc Mỹ Lập Thạch Vĩnh Phúc", "Xã Ngọc Mỹ Vĩnh Phúc",
+        "Xã Quang Sơn Lập Thạch Vĩnh Phúc", "Xã Quang Sơn Vĩnh Phúc",
+        "Xã Sơn Đông Lập Thạch Vĩnh Phúc", "Xã Sơn Đông Vĩnh Phúc",
+        "Xã Tây Sơn Lập Thạch Vĩnh Phúc", "Xã Tây Sơn Vĩnh Phúc",
+        "Xã Thái Hòa Lập Thạch Vĩnh Phúc", "Xã Thái Hòa Vĩnh Phúc",
+        "Xã Tiên Lữ Lập Thạch Vĩnh Phúc", "Xã Tiên Lữ Vĩnh Phúc",
+        "Xã Tử Du Lập Thạch Vĩnh Phúc", "Xã Tử Du Vĩnh Phúc",
+        "Xã Văn Quán Lập Thạch Vĩnh Phúc", "Xã Văn Quán Vĩnh Phúc",
+        "Xã Vân Trục Lập Thạch Vĩnh Phúc", "Xã Vân Trục Vĩnh Phúc",
+        "Xã Xuân Hòa Lập Thạch Vĩnh Phúc", "Xã Xuân Hòa Lập Thạch",
+        "Xã Xuân Lôi Lập Thạch Vĩnh Phúc", "Xã Xuân Lôi Vĩnh Phúc",
+
+        # --- Huyện Sông Lô (1 thị trấn, 13 xã) ---
+        "Huyện Sông Lô", "Sông Lô Vĩnh Phúc", "Huyện Sông Lô Vĩnh Phúc",
+        # 1 thị trấn:
+        "Thị trấn Tam Sơn Sông Lô Vĩnh Phúc", "Thị trấn Tam Sơn Vĩnh Phúc",
+        # 13 xã:
+        "Xã Cao Phong Sông Lô Vĩnh Phúc", "Xã Cao Phong Vĩnh Phúc",
+        "Xã Đôn Nhân Sông Lô Vĩnh Phúc", "Xã Đôn Nhân Vĩnh Phúc",
+        "Xã Đồng Quế Sông Lô Vĩnh Phúc", "Xã Đồng Quế Vĩnh Phúc",
+        "Xã Đồng Thịnh Sông Lô Vĩnh Phúc", "Xã Đồng Thịnh Vĩnh Phúc",
+        "Xã Đức Bác Sông Lô Vĩnh Phúc", "Xã Đức Bác Vĩnh Phúc",
+        "Xã Hải Lựu Sông Lô Vĩnh Phúc", "Xã Hải Lựu Vĩnh Phúc",
+        "Xã Lãng Công Sông Lô Vĩnh Phúc", "Xã Lãng Công Vĩnh Phúc",
+        "Xã Nhân Đạo Sông Lô Vĩnh Phúc", "Xã Nhân Đạo Vĩnh Phúc",
+        "Xã Phương Khoan Sông Lô Vĩnh Phúc", "Xã Phương Khoan Vĩnh Phúc",
+        "Xã Quang Yên Sông Lô Vĩnh Phúc", "Xã Quang Yên Vĩnh Phúc",
+        "Xã Tân Lập Sông Lô Vĩnh Phúc", "Xã Tân Lập Vĩnh Phúc",
+        "Xã Tứ Yên Sông Lô Vĩnh Phúc", "Xã Tứ Yên Vĩnh Phúc",
+        "Xã Yên Thạch Sông Lô Vĩnh Phúc", "Xã Yên Thạch Vĩnh Phúc",
+
+        # --- Huyện Tam Đảo (3 thị trấn, 6 xã) ---
+        "Huyện Tam Đảo", "Tam Đảo Vĩnh Phúc", "Huyện Tam Đảo Vĩnh Phúc", "Khu du lịch Tam Đảo Vĩnh Phúc",
+        "Belvedere Resort Tam Đảo", "Cầu Mây Tam Đảo Vĩnh Phúc",
+        # 3 thị trấn:
+        "Thị trấn Tam Đảo Tam Đảo Vĩnh Phúc", "Thị trấn Tam Đảo Vĩnh Phúc",
+        "Thị trấn Hợp Châu Tam Đảo Vĩnh Phúc", "Thị trấn Hợp Châu Vĩnh Phúc",
+        "Thị trấn Đại Đình Tam Đảo Vĩnh Phúc", "Thị trấn Đại Đình Vĩnh Phúc",
+        # 6 xã:
+        "Xã Bồ Lý Tam Đảo Vĩnh Phúc", "Xã Bồ Lý Vĩnh Phúc",
+        "Xã Đạo Trù Tam Đảo Vĩnh Phúc", "Xã Đạo Trù Vĩnh Phúc",
+        "Xã Hồ Sơn Tam Đảo Vĩnh Phúc", "Xã Hồ Sơn Vĩnh Phúc",
+        "Xã Minh Quang Tam Đảo Vĩnh Phúc", "Xã Minh Quang Tam Đảo",
+        "Xã Tam Quan Tam Đảo Vĩnh Phúc", "Xã Tam Quan Vĩnh Phúc",
+        "Xã Yên Dương Tam Đảo Vĩnh Phúc", "Xã Yên Dương Vĩnh Phúc",
+        # Thắng cảnh Tây Thiên:
+        "Thiền viện Trúc Lâm Tây Thiên Vĩnh Phúc", "Tây Thiên Tam Đảo Vĩnh Phúc",
+
+        # --- Huyện Tam Dương (2 thị trấn, 10 xã) ---
+        "Huyện Tam Dương", "Tam Dương Vĩnh Phúc", "Huyện Tam Dương Vĩnh Phúc",
+        # 2 thị trấn:
+        "Thị trấn Hợp Hòa Tam Dương Vĩnh Phúc", "Thị trấn Hợp Hòa Vĩnh Phúc",
+        "Thị trấn Kim Long Tam Dương Vĩnh Phúc", "Thị trấn Kim Long Vĩnh Phúc",
+        # 10 xã:
+        "Xã An Hòa Tam Dương Vĩnh Phúc", "Xã An Hòa Vĩnh Phúc",
+        "Xã Duy Phiên Tam Dương Vĩnh Phúc", "Xã Duy Phiên Vĩnh Phúc",
+        "Xã Đạo Tú Tam Dương Vĩnh Phúc", "Xã Đạo Tú Vĩnh Phúc",
+        "Xã Đồng Tĩnh Tam Dương Vĩnh Phúc", "Xã Đồng Tĩnh Vĩnh Phúc",
+        "Xã Hoàng Đan Tam Dương Vĩnh Phúc", "Xã Hoàng Đan Vĩnh Phúc",
+        "Xã Hoàng Hoa Tam Dương Vĩnh Phúc", "Xã Hoàng Hoa Vĩnh Phúc",
+        "Xã Hoàng Lâu Tam Dương Vĩnh Phúc", "Xã Hoàng Lâu Vĩnh Phúc",
+        "Xã Hội Thịnh Tam Dương Vĩnh Phúc", "Xã Hội Thịnh Vĩnh Phúc",
+        "Xã Hướng Đạo Tam Dương Vĩnh Phúc", "Xã Hướng Đạo Vĩnh Phúc",
+        "Xã Thanh Vân Tam Dương Vĩnh Phúc", "Xã Thanh Vân Vĩnh Phúc",
+
+        # --- Huyện Vĩnh Tường (3 thị trấn, 17 xã) ---
+        "Huyện Vĩnh Tường", "Vĩnh Tường Vĩnh Phúc", "Huyện Vĩnh Tường Vĩnh Phúc",
+        # 3 thị trấn:
+        "Thị trấn Vĩnh Tường Vĩnh Tường Vĩnh Phúc", "Thị trấn Vĩnh Tường Vĩnh Phúc",
+        "Thị trấn Thổ Tang Vĩnh Tường Vĩnh Phúc", "Thị trấn Thổ Tang Vĩnh Phúc",
+        "Thị trấn Tứ Trưng Vĩnh Tường Vĩnh Phúc", "Thị trấn Tứ Trưng Vĩnh Phúc",
+        # 17 xã:
+        "Xã An Nhân Vĩnh Tường Vĩnh Phúc", "Xã An Nhân Vĩnh Phúc",
+        "Xã Chấn Hưng Vĩnh Tường Vĩnh Phúc", "Xã Chấn Hưng Vĩnh Phúc",
+        "Xã Đại Đồng Vĩnh Tường Vĩnh Phúc", "Xã Đại Đồng Vĩnh Phúc",
+        "Xã Kim Xá Vĩnh Tường Vĩnh Phúc", "Xã Kim Xá Vĩnh Phúc",
+        "Xã Lũng Hòa Vĩnh Tường Vĩnh Phúc", "Xã Lũng Hòa Vĩnh Phúc",
+        "Xã Lương Điền Vĩnh Tường Vĩnh Phúc", "Xã Lương Điền Vĩnh Phúc",
+        "Xã Nghĩa Hưng Vĩnh Tường Vĩnh Phúc", "Xã Nghĩa Hưng Vĩnh Phúc",
+        "Xã Ngũ Kiên Vĩnh Tường Vĩnh Phúc", "Xã Ngũ Kiên Vĩnh Phúc",
+        "Xã Sao Đại Việt Vĩnh Tường Vĩnh Phúc", "Xã Sao Đại Việt Vĩnh Phúc",
+        "Xã Tân Phú Vĩnh Tường Vĩnh Phúc", "Xã Tân Phú Vĩnh Phúc",
+        "Xã Thượng Trưng Vĩnh Tường Vĩnh Phúc", "Xã Thượng Trưng Vĩnh Phúc",
+        "Xã Tuân Chính Vĩnh Tường Vĩnh Phúc", "Xã Tuân Chính Vĩnh Phúc",
+        "Xã Vĩnh Phú Vĩnh Tường Vĩnh Phúc", "Xã Vĩnh Phú Vĩnh Phúc",
+        "Xã Vĩnh Thịnh Vĩnh Tường Vĩnh Phúc", "Xã Vĩnh Thịnh Vĩnh Phúc", "FLC Vĩnh Thịnh Vĩnh Phúc",
+        "Xã Vũ Di Vĩnh Tường Vĩnh Phúc", "Xã Vũ Di Vĩnh Phúc",
+        "Xã Yên Bình Vĩnh Tường Vĩnh Phúc", "Xã Yên Bình Vĩnh Phúc",
+        "Xã Yên Lập Vĩnh Tường Vĩnh Phúc", "Xã Yên Lập Vĩnh Tường",
+
+        # --- Huyện Yên Lạc (2 thị trấn, 14 xã) ---
+        "Huyện Yên Lạc", "Yên Lạc Vĩnh Phúc", "Huyện Yên Lạc Vĩnh Phúc",
+        # 2 thị trấn:
+        "Thị trấn Yên Lạc Yên Lạc Vĩnh Phúc", "Thị trấn Yên Lạc Vĩnh Phúc",
+        "Thị trấn Tam Hồng Yên Lạc Vĩnh Phúc", "Thị trấn Tam Hồng Vĩnh Phúc",
+        # 14 xã:
+        "Xã Bình Định Yên Lạc Vĩnh Phúc", "Xã Bình Định Vĩnh Phúc",
+        "Xã Đại Tự Yên Lạc Vĩnh Phúc", "Xã Đại Tự Vĩnh Phúc",
+        "Xã Đồng Cương Yên Lạc Vĩnh Phúc", "Xã Đồng Cương Vĩnh Phúc",
+        "Xã Đồng Văn Yên Lạc Vĩnh Phúc", "Xã Đồng Văn Vĩnh Phúc",
+        "Xã Hồng Châu Yên Lạc Vĩnh Phúc", "Xã Hồng Châu Vĩnh Phúc",
+        "Xã Liên Châu Yên Lạc Vĩnh Phúc", "Xã Liên Châu Vĩnh Phúc",
+        "Xã Nguyệt Đức Yên Lạc Vĩnh Phúc", "Xã Nguyệt Đức Vĩnh Phúc",
+        "Xã Tề Lỗ Yên Lạc Vĩnh Phúc", "Xã Tề Lỗ Vĩnh Phúc",
+        "Xã Trung Hà Yên Lạc Vĩnh Phúc", "Xã Trung Hà Vĩnh Phúc",
+        "Xã Trung Kiên Yên Lạc Vĩnh Phúc", "Xã Trung Kiên Vĩnh Phúc",
+        "Xã Trung Nguyên Yên Lạc Vĩnh Phúc", "Xã Trung Nguyên Vĩnh Phúc",
+        "Xã Văn Tiến Yên Lạc Vĩnh Phúc", "Xã Văn Tiến Vĩnh Phúc",
+        "Xã Yên Đồng Yên Lạc Vĩnh Phúc", "Xã Yên Đồng Vĩnh Phúc",
+        "Xã Yên Phương Yên Lạc Vĩnh Phúc", "Xã Yên Phương Vĩnh Phúc",
+    ]
+
+    # 3. Các khu vực thuộc tỉnh Phú Thọ -> Neo bằng "Phú Thọ"
+    phutho_areas = [
+# --- Tỉnh Phú Thọ (Tổng quan & Du lịch) ---
+        "Phú Thọ", "Tỉnh Phú Thọ", "Thành phố Việt Trì", "TP Việt Trì",
+        "Đền Hùng Phú Thọ", "Khu di tích lịch sử Đền Hùng", "Khoáng nóng Thanh Thủy Phú Thọ",
+        "Vườn quốc gia Xuân Sơn Phú Thọ", "Đồi chè Long Cốc Phú Thọ",
+
+        # --- Thành phố Việt Trì (11 phường, 9 xã) ---
+        "Thành phố Việt Trì Phú Thọ", "TP Việt Trì Phú Thọ",
+        # 11 phường:
+        "Phường Bạch Hạc TP Việt Trì Phú Thọ", "Phường Bạch Hạc Phú Thọ",
+        "Phường Dữu Lâu TP Việt Trì Phú Thọ", "Phường Dữu Lâu Phú Thọ",
+        "Phường Gia Cẩm TP Việt Trì Phú Thọ", "Phường Gia Cẩm Phú Thọ",
+        "Phường Minh Nông TP Việt Trì Phú Thọ", "Phường Minh Nông Phú Thọ",
+        "Phường Minh Phương TP Việt Trì Phú Thọ", "Phường Minh Phương Phú Thọ",
+        "Phường Nông Trang TP Việt Trì Phú Thọ", "Phường Nông Trang Phú Thọ",
+        "Phường Tân Dân TP Việt Trì Phú Thọ", "Phường Tân Dân Phú Thọ",
+        "Phường Thanh Miếu TP Việt Trì Phú Thọ", "Phường Thanh Miếu Phú Thọ",
+        "Phường Thọ Sơn TP Việt Trì Phú Thọ", "Phường Thọ Sơn Phú Thọ",
+        "Phường Tiên Cát TP Việt Trì Phú Thọ", "Phường Tiên Cát Phú Thọ",
+        "Phường Vân Phú TP Việt Trì Phú Thọ", "Phường Vân Phú Phú Thọ",
+        # 9 xã:
+        "Xã Chu Hóa TP Việt Trì Phú Thọ", "Xã Chu Hóa Phú Thọ",
+        "Xã Hùng Lô TP Việt Trì Phú Thọ", "Xã Hùng Lô Phú Thọ",
+        "Xã Hy Cương TP Việt Trì Phú Thọ", "Xã Hy Cương Phú Thọ",
+        "Xã Kim Đức TP Việt Trì Phú Thọ", "Xã Kim Đức Phú Thọ",
+        "Xã Phượng Lâu TP Việt Trì Phú Thọ", "Xã Phượng Lâu Phú Thọ",
+        "Xã Sông Lô TP Việt Trì Phú Thọ", "Xã Sông Lô Phú Thọ",
+        "Xã Thanh Đình TP Việt Trì Phú Thọ", "Xã Thanh Đình Phú Thọ",
+        "Xã Thụy Vân TP Việt Trì Phú Thọ", "Xã Thụy Vân Phú Thọ",
+        "Xã Trưng Vương TP Việt Trì Phú Thọ", "Xã Trưng Vương Phú Thọ",
+
+        # --- Thị xã Phú Thọ (4 phường, 5 xã) ---
+        "Thị xã Phú Thọ", "TX Phú Thọ", "TX Phú Thọ Phú Thọ",
+        # 4 phường:
+        "Phường Âu Cơ TX Phú Thọ Phú Thọ", "Phường Âu Cơ Phú Thọ",
+        "Phường Hùng Vương TX Phú Thọ Phú Thọ", "Phường Hùng Vương Thị xã Phú Thọ",
+        "Phường Phong Châu TX Phú Thọ Phú Thọ", "Phường Phong Châu Phú Thọ",
+        "Phường Thanh Vinh TX Phú Thọ Phú Thọ", "Phường Thanh Vinh Phú Thọ",
+        # 5 xã:
+        "Xã Hà Lộc TX Phú Thọ Phú Thọ", "Xã Hà Lộc Phú Thọ",
+        "Xã Hà Thạch TX Phú Thọ Phú Thọ", "Xã Hà Thạch Phú Thọ",
+        "Xã Phú Hộ TX Phú Thọ Phú Thọ", "Xã Phú Hộ Phú Thọ",
+        "Xã Thanh Minh TX Phú Thọ Phú Thọ", "Xã Thanh Minh Phú Thọ",
+        "Xã Văn Lung TX Phú Thọ Phú Thọ", "Xã Văn Lung Phú Thọ",
+
+        # --- Huyện Cẩm Khê (1 thị trấn, 15 xã) ---
+        "Huyện Cẩm Khê", "Cẩm Khê Phú Thọ", "Huyện Cẩm Khê Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Cẩm Khê Cẩm Khê Phú Thọ", "Thị trấn Cẩm Khê Phú Thọ",
+        # 15 xã:
+        "Xã Điêu Lương Cẩm Khê Phú Thọ", "Xã Điêu Lương Phú Thọ",
+        "Xã Đồng Lương Cẩm Khê Phú Thọ", "Xã Đồng Lương Phú Thọ",
+        "Xã Hùng Việt Cẩm Khê Phú Thọ", "Xã Hùng Việt Phú Thọ",
+        "Xã Hương Lung Cẩm Khê Phú Thọ", "Xã Hương Lung Phú Thọ",
+        "Xã Minh Tân Cẩm Khê Phú Thọ", "Xã Minh Tân Phú Thọ",
+        "Xã Minh Thắng Cẩm Khê Phú Thọ", "Xã Minh Thắng Phú Thọ",
+        "Xã Nhật Tiến Cẩm Khê Phú Thọ", "Xã Nhật Tiến Phú Thọ",
+        "Xã Phong Thịnh Cẩm Khê Phú Thọ", "Xã Phong Thịnh Phú Thọ",
+        "Xã Phú Khê Cẩm Khê Phú Thọ", "Xã Phú Khê Phú Thọ",
+        "Xã Phượng Vĩ Cẩm Khê Phú Thọ", "Xã Phượng Vĩ Phú Thọ",
+        "Xã Tam Sơn Cẩm Khê Phú Thọ", "Xã Tam Sơn Phú Thọ",
+        "Xã Tiên Lương Cẩm Khê Phú Thọ", "Xã Tiên Lương Phú Thọ",
+        "Xã Tùng Khê Cẩm Khê Phú Thọ", "Xã Tùng Khê Phú Thọ",
+        "Xã Văn Bán Cẩm Khê Phú Thọ", "Xã Văn Bán Phú Thọ",
+        "Xã Yên Dưỡng Cẩm Khê Phú Thọ", "Xã Yên Dưỡng Phú Thọ",
+
+        # --- Huyện Đoan Hùng (1 thị trấn, 13 xã) ---
+        "Huyện Đoan Hùng", "Đoan Hùng Phú Thọ", "Huyện Đoan Hùng Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Đoan Hùng Đoan Hùng Phú Thọ", "Thị trấn Đoan Hùng Phú Thọ",
+        # 13 xã:
+        "Xã Bằng Doãn Đoan Hùng Phú Thọ", "Xã Bằng Doãn Phú Thọ",
+        "Xã Bằng Luân Đoan Hùng Phú Thọ", "Xã Bằng Luân Phú Thọ",
+        "Xã Ca Đình Đoan Hùng Phú Thọ", "Xã Ca Đình Phú Thọ",
+        "Xã Chân Mộng Đoan Hùng Phú Thọ", "Xã Chân Mộng Phú Thọ",
+        "Xã Chí Đám Đoan Hùng Phú Thọ", "Xã Chí Đám Phú Thọ",
+        "Xã Hợp Nhất Đoan Hùng Phú Thọ", "Xã Hợp Nhất Phú Thọ",
+        "Xã Hùng Long Đoan Hùng Phú Thọ", "Xã Hùng Long Phú Thọ",
+        "Xã Hùng Xuyên Đoan Hùng Phú Thọ", "Xã Hùng Xuyên Phú Thọ",
+        "Xã Ngọc Quan Đoan Hùng Phú Thọ", "Xã Ngọc Quan Phú Thọ",
+        "Xã Phú Lâm Đoan Hùng Phú Thọ", "Xã Phú Lâm Phú Thọ",
+        "Xã Phúc Lai Đoan Hùng Phú Thọ", "Xã Phúc Lai Phú Thọ",
+        "Xã Tây Cốc Đoan Hùng Phú Thọ", "Xã Tây Cốc Phú Thọ",
+        "Xã Yên Kiện Đoan Hùng Phú Thọ", "Xã Yên Kiện Phú Thọ",
+
+        # --- Huyện Hạ Hòa (1 thị trấn, 19 xã) ---
+        "Huyện Hạ Hòa", "Hạ Hòa Phú Thọ", "Huyện Hạ Hòa Phú Thọ", "Đầm Ao Châu Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Hạ Hòa Hạ Hòa Phú Thọ", "Thị trấn Hạ Hòa Phú Thọ",
+        # 19 xã:
+        "Xã Ấm Hạ Hạ Hòa Phú Thọ", "Xã Ấm Hạ Phú Thọ",
+        "Xã Bằng Giã Hạ Hòa Phú Thọ", "Xã Bằng Giã Phú Thọ",
+        "Xã Đại Phạm Hạ Hòa Phú Thọ", "Xã Đại Phạm Phú Thọ",
+        "Xã Đan Thượng Hạ Hòa Phú Thọ", "Xã Đan Thượng Phú Thọ",
+        "Xã Gia Điền Hạ Hòa Phú Thọ", "Xã Gia Điền Phú Thọ",
+        "Xã Hà Lương Hạ Hòa Phú Thọ", "Xã Hà Lương Phú Thọ",
+        "Xã Hiền Lương Hạ Hòa Phú Thọ", "Xã Hiền Lương Phú Thọ",
+        "Xã Hương Xạ Hạ Hòa Phú Thọ", "Xã Hương Xạ Phú Thọ",
+        "Xã Lang Sơn Hạ Hòa Phú Thọ", "Xã Lang Sơn Phú Thọ",
+        "Xã Minh Côi Hạ Hòa Phú Thọ", "Xã Minh Côi Phú Thọ",
+        "Xã Minh Hạc Hạ Hòa Phú Thọ", "Xã Minh Hạc Phú Thọ",
+        "Xã Phương Viên Hạ Hòa Phú Thọ", "Xã Phương Viên Phú Thọ",
+        "Xã Tứ Hiệp Hạ Hòa Phú Thọ", "Xã Tứ Hiệp Phú Thọ",
+        "Xã Văn Lang Hạ Hòa Phú Thọ", "Xã Văn Lang Phú Thọ",
+        "Xã Vĩnh Chân Hạ Hòa Phú Thọ", "Xã Vĩnh Chân Phú Thọ",
+        "Xã Vô Tranh Hạ Hòa Phú Thọ", "Xã Vô Tranh Phú Thọ",
+        "Xã Xuân Áng Hạ Hòa Phú Thọ", "Xã Xuân Áng Phú Thọ",
+        "Xã Yên Kỳ Hạ Hòa Phú Thọ", "Xã Yên Kỳ Phú Thọ",
+        "Xã Yên Luật Hạ Hòa Phú Thọ", "Xã Yên Luật Phú Thọ",
+
+        # --- Huyện Lâm Thao (2 thị trấn, 10 xã) ---
+        "Huyện Lâm Thao", "Lâm Thao Phú Thọ", "Huyện Lâm Thao Phú Thọ",
+        # 2 thị trấn:
+        "Thị trấn Lâm Thao Lâm Thao Phú Thọ", "Thị trấn Lâm Thao Phú Thọ",
+        "Thị trấn Hùng Sơn Lâm Thao Phú Thọ", "Thị trấn Hùng Sơn Phú Thọ",
+        # 10 xã:
+        "Xã Bản Nguyên Lâm Thao Phú Thọ", "Xã Bản Nguyên Phú Thọ",
+        "Xã Cao Xá Lâm Thao Phú Thọ", "Xã Cao Xá Phú Thọ",
+        "Xã Phùng Nguyên Lâm Thao Phú Thọ", "Xã Phùng Nguyên Phú Thọ",
+        "Xã Sơn Vi Lâm Thao Phú Thọ", "Xã Sơn Vi Phú Thọ",
+        "Xã Thạch Sơn Lâm Thao Phú Thọ", "Xã Thạch Sơn Phú Thọ",
+        "Xã Tiên Kiên Lâm Thao Phú Thọ", "Xã Tiên Kiên Phú Thọ",
+        "Xã Tứ Xã Lâm Thao Phú Thọ", "Xã Tứ Xã Phú Thọ",
+        "Xã Vĩnh Lại Lâm Thao Phú Thọ", "Xã Vĩnh Lại Phú Thọ",
+        "Xã Xuân Huy Lâm Thao Phú Thọ", "Xã Xuân Huy Phú Thọ",
+        "Xã Xuân Lũng Lâm Thao Phú Thọ", "Xã Xuân Lũng Phú Thọ",
+
+        # --- Huyện Phù Ninh (1 thị trấn, 16 xã) ---
+        "Huyện Phù Ninh", "Phù Ninh Phú Thọ", "Huyện Phù Ninh Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Phong Châu Phù Ninh Phú Thọ", "Thị trấn Phong Châu Phù Ninh",
+        # 16 xã:
+        "Xã An Đạo Phù Ninh Phú Thọ", "Xã An Đạo Phú Thọ",
+        "Xã Bảo Thanh Phù Ninh Phú Thọ", "Xã Bảo Thanh Phú Thọ",
+        "Xã Bình Phú Phù Ninh Phú Thọ", "Xã Bình Phú Phú Thọ",
+        "Xã Gia Thanh Phù Ninh Phú Thọ", "Xã Gia Thanh Phú Thọ",
+        "Xã Hạ Giáp Phù Ninh Phú Thọ", "Xã Hạ Giáp Phú Thọ",
+        "Xã Lệ Mỹ Phù Ninh Phú Thọ", "Xã Lệ Mỹ Phú Thọ",
+        "Xã Liên Hoa Phù Ninh Phú Thọ", "Xã Liên Hoa Phú Thọ",
+        "Xã Phú Lộc Phù Ninh Phú Thọ", "Xã Phú Lộc Phú Thọ",
+        "Xã Phú Mỹ Phù Ninh Phú Thọ", "Xã Phú Mỹ Phú Thọ",
+        "Xã Phú Nham Phù Ninh Phú Thọ", "Xã Phú Nham Phú Thọ",
+        "Xã Phù Ninh Phù Ninh Phú Thọ", "Xã Phù Ninh Phú Thọ",
+        "Xã Tiên Du Phù Ninh Phú Thọ", "Xã Tiên Du Phú Thọ",
+        "Xã Tiên Phú Phù Ninh Phú Thọ", "Xã Tiên Phú Phú Thọ",
+        "Xã Trạm Thản Phù Ninh Phú Thọ", "Xã Trạm Thản Phú Thọ",
+        "Xã Trị Quận Phù Ninh Phú Thọ", "Xã Trị Quận Phú Thọ",
+        "Xã Trung Giáp Phù Ninh Phú Thọ", "Xã Trung Giáp Phú Thọ",
+
+        # --- Huyện Tam Nông (1 thị trấn, 11 xã) ---
+        "Huyện Tam Nông", "Tam Nông Phú Thọ", "Huyện Tam Nông Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Hưng Hóa Tam Nông Phú Thọ", "Thị trấn Hưng Hóa Phú Thọ",
+        # 11 xã:
+        "Xã Bắc Sơn Tam Nông Phú Thọ", "Xã Bắc Sơn Phú Thọ",
+        "Xã Dân Quyền Tam Nông Phú Thọ", "Xã Dân Quyền Phú Thọ",
+        "Xã Dị Nậu Tam Nông Phú Thọ", "Xã Dị Nậu Phú Thọ",
+        "Xã Hiền Quan Tam Nông Phú Thọ", "Xã Hiền Quan Phú Thọ",
+        "Xã Hương Nộn Tam Nông Phú Thọ", "Xã Hương Nộn Phú Thọ",
+        "Xã Lam Sơn Tam Nông Phú Thọ", "Xã Lam Sơn Phú Thọ",
+        "Xã Quang Húc Tam Nông Phú Thọ", "Xã Quang Húc Phú Thọ",
+        "Xã Tề Lễ Tam Nông Phú Thọ", "Xã Tề Lễ Phú Thọ",
+        "Xã Thanh Uyên Tam Nông Phú Thọ", "Xã Thanh Uyên Phú Thọ",
+        "Xã Thọ Văn Tam Nông Phú Thọ", "Xã Thọ Văn Phú Thọ",
+        "Xã Vạn Xuân Tam Nông Phú Thọ", "Xã Vạn Xuân Phú Thọ",
+
+        # --- Huyện Tân Sơn (1 thị trấn, 16 xã) ---
+        "Huyện Tân Sơn", "Tân Sơn Phú Thọ", "Huyện Tân Sơn Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Tân Phú Tân Sơn Phú Thọ", "Thị trấn Tân Phú Phú Thọ",
+        # 16 xã:
+        "Xã Đồng Sơn Tân Sơn Phú Thọ", "Xã Đồng Sơn Phú Thọ",
+        "Xã Kiệt Sơn Tân Sơn Phú Thọ", "Xã Kiệt Sơn Phú Thọ",
+        "Xã Kim Thượng Tân Sơn Phú Thọ", "Xã Kim Thượng Phú Thọ",
+        "Xã Lai Đồng Tân Sơn Phú Thọ", "Xã Lai Đồng Phú Thọ",
+        "Xã Long Cốc Tân Sơn Phú Thọ", "Xã Long Cốc Phú Thọ",
+        "Xã Minh Đài Tân Sơn Phú Thọ", "Xã Minh Đài Phú Thọ",
+        "Xã Mỹ Thuận Tân Sơn Phú Thọ", "Xã Mỹ Thuận Phú Thọ",
+        "Xã Tam Thanh Tân Sơn Phú Thọ", "Xã Tam Thanh Phú Thọ",
+        "Xã Tân Sơn Tân Sơn Phú Thọ", "Xã Tân Sơn Phú Thọ",
+        "Xã Thạch Kiệt Tân Sơn Phú Thọ", "Xã Thạch Kiệt Phú Thọ",
+        "Xã Thu Cúc Tân Sơn Phú Thọ", "Xã Thu Cúc Phú Thọ",
+        "Xã Thu Ngạc Tân Sơn Phú Thọ", "Xã Thu Ngạc Phú Thọ",
+        "Xã Văn Luông Tân Sơn Phú Thọ", "Xã Văn Luông Phú Thọ",
+        "Xã Vinh Tiền Tân Sơn Phú Thọ", "Xã Vinh Tiền Phú Thọ",
+        "Xã Xuân Đài Tân Sơn Phú Thọ", "Xã Xuân Đài Phú Thọ",
+        "Xã Xuân Sơn Tân Sơn Phú Thọ", "Xã Xuân Sơn Phú Thọ",
+
+        # --- Huyện Thanh Ba (1 thị trấn, 18 xã) ---
+        "Huyện Thanh Ba", "Thanh Ba Phú Thọ", "Huyện Thanh Ba Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Thanh Ba Thanh Ba Phú Thọ", "Thị trấn Thanh Ba Phú Thọ",
+        # 18 xã:
+        "Xã Chí Tiên Thanh Ba Phú Thọ", "Xã Chí Tiên Phú Thọ",
+        "Xã Đại An Thanh Ba Phú Thọ", "Xã Đại An Phú Thọ",
+        "Xã Đỗ Sơn Thanh Ba Phú Thọ", "Xã Đỗ Sơn Phú Thọ",
+        "Xã Đỗ Xuyên Thanh Ba Phú Thọ", "Xã Đỗ Xuyên Phú Thọ",
+        "Xã Đông Lĩnh Thanh Ba Phú Thọ", "Xã Đông Lĩnh Phú Thọ",
+        "Xã Đông Thành Thanh Ba Phú Thọ", "Xã Đông Thành Phú Thọ",
+        "Xã Đồng Xuân Thanh Ba Phú Thọ", "Xã Đồng Xuân Phú Thọ",
+        "Xã Hanh Cù Thanh Ba Phú Thọ", "Xã Hanh Cù Phú Thọ",
+        "Xã Hoàng Cương Thanh Ba Phú Thọ", "Xã Hoàng Cương Phú Thọ",
+        "Xã Khải Xuân Thanh Ba Phú Thọ", "Xã Khải Xuân Phú Thọ",
+        "Xã Lương Lỗ Thanh Ba Phú Thọ", "Xã Lương Lỗ Phú Thọ",
+        "Xã Mạn Lạn Thanh Ba Phú Thọ", "Xã Mạn Lạn Phú Thọ",
+        "Xã Ninh Dân Thanh Ba Phú Thọ", "Xã Ninh Dân Phú Thọ",
+        "Xã Quảng Yên Thanh Ba Phú Thọ", "Xã Quảng Yên Phú Thọ",
+        "Xã Sơn Cương Thanh Ba Phú Thọ", "Xã Sơn Cương Phú Thọ",
+        "Xã Thanh Hà Thanh Ba Phú Thọ", "Xã Thanh Hà Phú Thọ",
+        "Xã Vân Lĩnh Thanh Ba Phú Thọ", "Xã Vân Lĩnh Phú Thọ",
+        "Xã Võ Lao Thanh Ba Phú Thọ", "Xã Võ Lao Phú Thọ",
+
+        # --- Huyện Thanh Sơn (1 thị trấn, 22 xã) ---
+        "Huyện Thanh Sơn", "Thanh Sơn Phú Thọ", "Huyện Thanh Sơn Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Thanh Sơn Thanh Sơn Phú Thọ", "Thị trấn Thanh Sơn Phú Thọ",
+        # 22 xã:
+        "Xã Cự Đồng Thanh Sơn Phú Thọ", "Xã Cự Đồng Phú Thọ",
+        "Xã Cự Thắng Thanh Sơn Phú Thọ", "Xã Cự Thắng Phú Thọ",
+        "Xã Địch Quả Thanh Sơn Phú Thọ", "Xã Địch Quả Phú Thọ",
+        "Xã Đông Cửu Thanh Sơn Phú Thọ", "Xã Đông Cửu Phú Thọ",
+        "Xã Giáp Lai Thanh Sơn Phú Thọ", "Xã Giáp Lai Phú Thọ",
+        "Xã Hương Cần Thanh Sơn Phú Thọ", "Xã Hương Cần Phú Thọ",
+        "Xã Khả Cửu Thanh Sơn Phú Thọ", "Xã Khả Cửu Phú Thọ",
+        "Xã Lương Nha Thanh Sơn Phú Thọ", "Xã Lương Nha Phú Thọ",
+        "Xã Sơn Hùng Thanh Sơn Phú Thọ", "Xã Sơn Hùng Phú Thọ",
+        "Xã Tân Lập Thanh Sơn Phú Thọ", "Xã Tân Lập Phú Thọ",
+        "Xã Tân Minh Thanh Sơn Phú Thọ", "Xã Tân Minh Phú Thọ",
+        "Xã Tất Thắng Thanh Sơn Phú Thọ", "Xã Tất Thắng Phú Thọ",
+        "Xã Thạch Khoán Thanh Sơn Phú Thọ", "Xã Thạch Khoán Phú Thọ",
+        "Xã Thắng Sơn Thanh Sơn Phú Thọ", "Xã Thắng Sơn Phú Thọ",
+        "Xã Thục Luyện Thanh Sơn Phú Thọ", "Xã Thục Luyện Phú Thọ",
+        "Xã Thượng Cửu Thanh Sơn Phú Thọ", "Xã Thượng Cửu Phú Thọ",
+        "Xã Tinh Nhuệ Thanh Sơn Phú Thọ", "Xã Tinh Nhuệ Phú Thọ",
+        "Xã Văn Miếu Thanh Sơn Phú Thọ", "Xã Văn Miếu Phú Thọ",
+        "Xã Võ Miếu Thanh Sơn Phú Thọ", "Xã Võ Miếu Phú Thọ",
+        "Xã Yên Lãng Thanh Sơn Phú Thọ", "Xã Yên Lãng Phú Thọ",
+        "Xã Yên Lương Thanh Sơn Phú Thọ", "Xã Yên Lương Phú Thọ",
+        "Xã Yên Sơn Thanh Sơn Phú Thọ", "Xã Yên Sơn Phú Thọ",
+
+        # --- Huyện Thanh Thủy (1 thị trấn, 10 xã) ---
+        "Huyện Thanh Thủy", "Thanh Thủy Phú Thọ", "Huyện Thanh Thủy Phú Thọ",
+        "Wyndham Thanh Thủy Phú Thọ", "Đảo Ngọc Xanh Thanh Thủy Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Thanh Thủy Thanh Thủy Phú Thọ", "Thị trấn Thanh Thủy Phú Thọ",
+        # 10 xã:
+        "Xã Bảo Yên Thanh Thủy Phú Thọ", "Xã Bảo Yên Phú Thọ",
+        "Xã Đào Xá Thanh Thủy Phú Thọ", "Xã Đào Xá Phú Thọ",
+        "Xã Đoan Hạ Thanh Thủy Phú Thọ", "Xã Đoan Hạ Phú Thọ",
+        "Xã Đồng Trung Thanh Thủy Phú Thọ", "Xã Đồng Trung Phú Thọ",
+        "Xã Hoàng Xá Thanh Thủy Phú Thọ", "Xã Hoàng Xá Phú Thọ",
+        "Xã Sơn Thủy Thanh Thủy Phú Thọ", "Xã Sơn Thủy Phú Thọ",
+        "Xã Tân Phương Thanh Thủy Phú Thọ", "Xã Tân Phương Phú Thọ",
+        "Xã Thạch Đồng Thanh Thủy Phú Thọ", "Xã Thạch Đồng Phú Thọ",
+        "Xã Tu Vũ Thanh Thủy Phú Thọ", "Xã Tu Vũ Phú Thọ",
+        "Xã Xuân Lộc Thanh Thủy Phú Thọ", "Xã Xuân Lộc Phú Thọ",
+
+        # --- Huyện Yên Lập (1 thị trấn, 16 xã) ---
+        "Huyện Yên Lập", "Yên Lập Phú Thọ", "Huyện Yên Lập Phú Thọ",
+        # 1 thị trấn:
+        "Thị trấn Yên Lập Yên Lập Phú Thọ", "Thị trấn Yên Lập Phú Thọ",
+        # 16 xã:
+        "Xã Đồng Lạc Yên Lập Phú Thọ", "Xã Đồng Lạc Phú Thọ",
+        "Xã Đồng Thịnh Yên Lập Phú Thọ", "Xã Đồng Thịnh Phú Thọ",
+        "Xã Hưng Long Yên Lập Phú Thọ", "Xã Hưng Long Phú Thọ",
+        "Xã Lương Sơn Yên Lập Phú Thọ", "Xã Lương Sơn Phú Thọ",
+        "Xã Minh Hòa Yên Lập Phú Thọ", "Xã Minh Hòa Phú Thọ",
+        "Xã Mỹ Lung Yên Lập Phú Thọ", "Xã Mỹ Lung Phú Thọ",
+        "Xã Mỹ Lương Yên Lập Phú Thọ", "Xã Mỹ Lương Phú Thọ",
+        "Xã Nga Hoàng Yên Lập Phú Thọ", "Xã Nga Hoàng Phú Thọ",
+        "Xã Ngọc Đồng Yên Lập Phú Thọ", "Xã Ngọc Đồng Phú Thọ",
+        "Xã Ngọc Lập Yên Lập Phú Thọ", "Xã Ngọc Lập Phú Thọ",
+        "Xã Phúc Khánh Yên Lập Phú Thọ", "Xã Phúc Khánh Phú Thọ",
+        "Xã Thượng Long Yên Lập Phú Thọ", "Xã Thượng Long Phú Thọ",
+        "Xã Trung Sơn Yên Lập Phú Thọ", "Xã Trung Sơn Phú Thọ",
+        "Xã Xuân An Yên Lập Phú Thọ", "Xã Xuân An Phú Thọ",
+        "Xã Xuân Thủy Yên Lập Phú Thọ", "Xã Xuân Thủy Phú Thọ",
+        "Xã Xuân Viên Yên Lập Phú Thọ", "Xã Xuân Viên Phú Thọ",
+    ]
+
+    queries = []
+
+    # Mở rộng các từ khóa quét cơ sở lưu trú: "khách sạn", "hotel", "resort", "villa", "homestay", "boutique hotel"
+    for area in hoabinh_areas + vinhphuc_areas + phutho_areas:
+        if area not in exclude_areas:
+            queries.extend([
+                f"khách sạn {area}",
+                f"hotel {area}",
+                f"resort {area}",
+                f"villa {area}",
+                f"homestay {area}",
+                f"boutique hotel {area}",
+            ])
+
+    return queries
+
+
+if __name__ == "__main__":
+    # Cho phép chạy theo 2 cách:
+    #   1) Khong tham so (mac dinh, giu nguyen hanh vi cu):
+    #        python map_scraper_hanoi_spa.py
+    #      -> chay du cac query, luu vao data-hanoi-hotels.json
+    #
+    #   2) Co tham so (dung cho che do chay song song 2 worker qua split_map_queries.py):
+    #        python map_scraper_hanoi_spa.py <output_file.json> <queries_file.json> [file_chong_trung1,file_chong_trung2,...]
+    #      vi du:
+    #        python map_scraper_hanoi_spa.py data-scraper-top.json map_queries_top.json data.json
+    if len(sys.argv) > 1:
+        output_filename = sys.argv[1]
+        queries_file = sys.argv[2] if len(sys.argv) > 2 else None
+        extra_dedupe_files = sys.argv[3].split(",") if len(sys.argv) > 3 else []
+        max_results_arg = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 10000
+        if len(sys.argv) > 5:
+            CHROME_PROFILE_PATH = sys.argv[5]
+
+        if queries_file and os.path.exists(queries_file):
+            with open(queries_file, "r", encoding="utf-8") as f:
+                search_queries = json.load(f)
+            print(f"[*] Da nap {len(search_queries)} query tu '{queries_file}'.")
+        else:
+            print(f"[!] Khong tim thay file query '{queries_file}', dung toan bo query mac dinh.")
+            search_queries = build_full_query_list()
+    else:
+        output_filename = "data-hanoi-hotels.json"
+        extra_dedupe_files = []
+        max_results_arg = 10000
+        search_queries = build_full_query_list()
+
+    scrape_google_maps_multi(search_queries, max_results=max_results_arg, output_file=output_filename, extra_dedupe_files=extra_dedupe_files)

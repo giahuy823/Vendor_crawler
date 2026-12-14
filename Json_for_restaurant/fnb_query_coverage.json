@@ -1,0 +1,112 @@
+{
+  "metadata": {
+    "source_dataset": "Nhà hàng Hà Nội Tổng 9000+ dữ liệu.xlsx",
+    "total_records_analyzed": 9953,
+    "unique_categories_found": 214,
+    "total_fnb_groups_defined": 8,
+    "total_fnb_subcategories": 52,
+    "total_search_queries_generated": 284
+  },
+  "group_breakdown": {
+    "group_A_loai_hinh_phan_khuc": {
+      "title": "A. Nhà hàng theo loại hình & phân khúc",
+      "subcategories_count": 7,
+      "queries_count": 38
+    },
+    "group_B_quoc_gia_am_thuc": {
+      "title": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "subcategories_count": 10,
+      "queries_count": 58
+    },
+    "group_C_mon_an_dac_san": {
+      "title": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "subcategories_count": 15,
+      "queries_count": 96
+    },
+    "group_D_binh_dan_mo_hinh_nho": {
+      "title": "D. Quán ăn bình dân & mô hình nhỏ",
+      "subcategories_count": 4,
+      "queries_count": 19
+    },
+    "group_E_cafe_do_uong": {
+      "title": "E. Cafe và đồ uống",
+      "subcategories_count": 5,
+      "queries_count": 32
+    },
+    "group_F_banh_trang_mieng": {
+      "title": "F. Bánh và món tráng miệng",
+      "subcategories_count": 4,
+      "queries_count": 17
+    },
+    "group_G_chuyen_biet_ban_dia": {
+      "title": "G. Địa điểm ăn uống chuyên biệt & bản địa",
+      "subcategories_count": 4,
+      "queries_count": 15
+    },
+    "group_H_ngach_va_ket_hop": {
+      "title": "H. Các mô hình F&B ngách & kết hợp",
+      "subcategories_count": 3,
+      "queries_count": 9
+    }
+  },
+  "popular_vs_niche_analysis": {
+    "popular_types": [
+      "Restaurant",
+      "Vietnamese restaurant",
+      "Seafood restaurant",
+      "Hot pot restaurant",
+      "Barbecue restaurant",
+      "Pho restaurant",
+      "Coffee shop",
+      "Buffet restaurant"
+    ],
+    "niche_indigenous_types_covered": [
+      "Quán ốc / hải sản vỉa hè",
+      "Chả cá lăng / Chả cá Lã Vọng",
+      "Bún đậu mắm tôm",
+      "Bún chả Hà Nội",
+      "Bánh cuốn nóng",
+      "Cơm niêu gia đình",
+      "Lẩu ếch măng cay",
+      "Gà nướng lu / Gà đồi",
+      "Bò tơ / Bò nướng tảng",
+      "Dê núi Ninh Bình",
+      "Vịt quay / Lẩu vịt om sấu",
+      "Bia hơi Hà Nội",
+      "Trà chanh vỉa hè",
+      "Tào phớ / Chè truyền thống",
+      "Izakaya / Quán nhậu Nhật Bản",
+      "Rooftop bar & dining",
+      "Speakeasy cocktail bar"
+    ]
+  },
+  "risk_assessment_and_mitigation": {
+    "high_risk_queries": [
+      {
+        "query_pattern": "hải sản [khu vực]",
+        "risk": "Dễ trả về 'vựa hải sản', 'chợ đầu mối hải sản', 'kho sỉ hải sản đông lạnh'",
+        "mitigation": "Bắt buộc gắn kèm các từ định vị loại hình ăn uống: 'nhà hàng hải sản', 'quán hải sản', 'buffet hải sản', 'hải sản tươi sống quán ăn'"
+      },
+      {
+        "query_pattern": "thịt bò / thịt dê [khu vực]",
+        "risk": "Dễ trả về lò mổ, quầy thịt tươi sống tại chợ",
+        "mitigation": "Dùng 'quán lẩu bò', 'bò tơ quán', 'bít tết', 'nhà hàng dê núi'"
+      },
+      {
+        "query_pattern": "bánh ngọt / bánh mì [khu vực]",
+        "risk": "Dễ trả về xưởng sản xuất bánh công nghiệp B2B",
+        "mitigation": "Dùng 'tiệm bánh kem', 'quán bánh ngọt', 'tiệm bánh mì', 'bakery'"
+      },
+      {
+        "query_pattern": "cafe / cà phê [khu vực]",
+        "risk": "Dễ trả về công ty chế biến hạt cà phê xuất khẩu hoặc đại lý bán hạt",
+        "mitigation": "Dùng 'quán cafe', 'quán cà phê đẹp', 'coffee shop', 'cafe không gian đẹp'"
+      }
+    ],
+    "filter_logic_enhancement_for_scraper": [
+      "Kiểm tra blacklist từ khóa cấm ở Bước 1 qua URL (extract_title_from_url) và Bước 2 (Category & Title)",
+      "Chặn ngay các từ khóa: 'wholesaler', 'supplier', 'manufacturer', 'công ty', 'cty', 'vật liệu', 'nội thất'",
+      "Không loại bỏ mù quáng từ 'butcher shop' hoặc 'market' nếu tên địa điểm có chứa các từ khóa ẩm thực mạnh như 'buffet', 'lẩu', 'nướng', 'nhà hàng'"
+    ]
+  }
+}

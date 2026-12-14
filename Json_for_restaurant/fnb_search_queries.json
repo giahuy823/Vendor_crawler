@@ -1,0 +1,610 @@
+{
+  "metadata": {
+    "source_file": "Nhà hàng Hà Nội Tổng 9000+ dữ liệu.xlsx",
+    "total_categories": 52,
+    "total_queries": 284,
+    "description": "Bộ từ khóa tìm kiếm Google Maps bao phủ toàn diện 100% ngành F&B (Nhà hàng, Quán ăn, Cafe, Bar, Tráng miệng, Mô hình ngách)",
+    "languages": [
+      "vi",
+      "en"
+    ]
+  },
+  "categories": [
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Nhà hàng ẩm thực tổng hợp (General & Casual Dining)",
+      "queries": [
+        "nhà hàng Hà Nội",
+        "quán ăn Hà Nội",
+        "nhà hàng ngon Hà Nội",
+        "restaurant Hanoi",
+        "best restaurants in Hanoi",
+        "casual dining restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Nhà hàng gia đình (Family Restaurant)",
+      "queries": [
+        "nhà hàng gia đình Hà Nội",
+        "quán ăn gia đình Hà Nội",
+        "quán ăn ấm cúng Hà Nội",
+        "family restaurant Hanoi",
+        "family friendly restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Nhà hàng cao cấp & Fine Dining",
+      "queries": [
+        "nhà hàng cao cấp Hà Nội",
+        "nhà hàng sang trọng Hà Nội",
+        "nhà hàng fine dining Hà Nội",
+        "fine dining restaurant Hanoi",
+        "luxury restaurant Hanoi",
+        "michelin restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Nhà hàng Buffet",
+      "queries": [
+        "nhà hàng buffet Hà Nội",
+        "buffet nướng lẩu Hà Nội",
+        "buffet hải sản Hà Nội",
+        "buffet chay Hà Nội",
+        "buffet restaurant Hanoi",
+        "seafood buffet Hanoi",
+        "hotpot buffet Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Bistro & Quán ăn Âu hiện đại",
+      "queries": [
+        "bistro Hà Nội",
+        "quán bistro Hà Nội",
+        "bistro restaurant Hanoi",
+        "french bistro Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Ẩm thực kết hợp (Fusion Restaurant)",
+      "queries": [
+        "nhà hàng fusion Hà Nội",
+        "ẩm thực kết hợp Hà Nội",
+        "asian fusion restaurant Hanoi",
+        "fusion dining Hanoi"
+      ]
+    },
+    {
+      "group": "A. Nhà hàng theo loại hình & phân khúc",
+      "category": "Bữa sáng & Brunch (Breakfast & Brunch)",
+      "queries": [
+        "quán ăn sáng Hà Nội",
+        "ăn sáng ngon Hà Nội",
+        "quán brunch Hà Nội",
+        "breakfast restaurant Hanoi",
+        "brunch restaurant Hanoi",
+        "all day breakfast Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Việt Nam (Vietnamese Restaurant)",
+      "queries": [
+        "nhà hàng Việt Nam Hà Nội",
+        "quán ăn Việt Nam Hà Nội",
+        "ẩm thực truyền thống Hà Nội",
+        "cơm quê Hà Nội",
+        "vietnamese restaurant Hanoi",
+        "authentic vietnamese food Hanoi",
+        "traditional vietnamese restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Nhật Bản (Japanese Restaurant)",
+      "queries": [
+        "nhà hàng Nhật Bản Hà Nội",
+        "quán ăn Nhật Hà Nội",
+        "japanese restaurant Hanoi",
+        "authentic japanese restaurant Hanoi",
+        "izakaya Hanoi",
+        "quán nhậu Nhật Bản Hà Nội"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Hàn Quốc (Korean Restaurant)",
+      "queries": [
+        "nhà hàng Hàn Quốc Hà Nội",
+        "quán ăn Hàn Quốc Hà Nội",
+        "korean restaurant Hanoi",
+        "korean bbq restaurant Hanoi",
+        "quán nướng Hàn Quốc Hà Nội",
+        "thịt nướng Hàn Quốc Hà Nội"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Trung Hoa (Chinese Restaurant)",
+      "queries": [
+        "nhà hàng Trung Hoa Hà Nội",
+        "nhà hàng Trung Quốc Hà Nội",
+        "nhà hàng Quảng Đông Hà Nội",
+        "ẩm thực Tứ Xuyên Hà Nội",
+        "chinese restaurant Hanoi",
+        "cantonese restaurant Hanoi",
+        "sichuan restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Thái Lan (Thai Restaurant)",
+      "queries": [
+        "nhà hàng Thái Lan Hà Nội",
+        "quán ăn Thái Hà Nội",
+        "thai restaurant Hanoi",
+        "lẩu Thái Hà Nội",
+        "thai street food Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Ấn Độ & Trung Đông (Indian & Middle Eastern)",
+      "queries": [
+        "nhà hàng Ấn Độ Hà Nội",
+        "indian restaurant Hanoi",
+        "halal restaurant Hanoi",
+        "nhà hàng hồi giáo Halal Hà Nội",
+        "middle eastern restaurant Hanoi",
+        "lebanese restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Ý (Italian Restaurant)",
+      "queries": [
+        "nhà hàng Ý Hà Nội",
+        "quán ăn Ý Hà Nội",
+        "italian restaurant Hanoi",
+        "pizza pasta Hanoi",
+        "authentic italian restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Pháp & Châu Âu (French & European Restaurant)",
+      "queries": [
+        "nhà hàng Pháp Hà Nội",
+        "quán ăn Pháp Hà Nội",
+        "french restaurant Hanoi",
+        "european restaurant Hanoi",
+        "nhà hàng Châu Âu Hà Nội",
+        "western restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Mỹ & Mexico (American & Mexican)",
+      "queries": [
+        "nhà hàng Mỹ Hà Nội",
+        "american restaurant Hanoi",
+        "steakhouse Hanoi",
+        "nhà hàng Mexico Hà Nội",
+        "mexican restaurant Hanoi",
+        "taco restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "B. Nhà hàng theo quốc gia & nền ẩm thực",
+      "category": "Ẩm thực Đài Loan & Singapore (Taiwanese & Singaporean)",
+      "queries": [
+        "nhà hàng Đài Loan Hà Nội",
+        "taiwanese restaurant Hanoi",
+        "nhà hàng Singapore Hà Nội",
+        "singaporean restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Nhà hàng Lẩu (Hot Pot Restaurant)",
+      "queries": [
+        "quán lẩu Hà Nội",
+        "nhà hàng lẩu Hà Nội",
+        "hot pot restaurant Hanoi",
+        "lẩu bò Hà Nội",
+        "lẩu gà lá é Hà Nội",
+        "lẩu ếch măng cay Hà Nội",
+        "lẩu hải sản Hà Nội",
+        "lẩu riêu cua bắp bò Hà Nội"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Nhà hàng Nướng & BBQ (Barbecue & Grill)",
+      "queries": [
+        "quán nướng Hà Nội",
+        "nhà hàng nướng Hà Nội",
+        "barbecue restaurant Hanoi",
+        "bbq restaurant Hanoi",
+        "nướng ngói Hà Nội",
+        "nướng chảo gang Hà Nội",
+        "yakiniku restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Nhà hàng Hải sản (Seafood Restaurant)",
+      "queries": [
+        "nhà hàng hải sản Hà Nội",
+        "quán hải sản Hà Nội",
+        "quán ốc Hà Nội",
+        "hải sản tươi sống quán ăn Hà Nội",
+        "seafood restaurant Hanoi",
+        "crab house Hanoi",
+        "oyster bar Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Phở Hà Nội (Pho Restaurant)",
+      "queries": [
+        "quán phở Hà Nội",
+        "phở bò Hà Nội",
+        "phở gà Hà Nội",
+        "phở cuốn Hà Nội",
+        "phở gia truyền Hà Nội",
+        "pho restaurant Hanoi",
+        "best pho in Hanoi",
+        "vietnamese noodle soup Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Các món Bún & Mì (Bun & Noodle Shop)",
+      "queries": [
+        "bún chả Hà Nội",
+        "bún đậu mắm tôm Hà Nội",
+        "bún riêu cua Hà Nội",
+        "bún cá cay Hà Nội",
+        "bún bò Huế Hà Nội",
+        "bún thang Hà Nội",
+        "mì vằn thắn Hà Nội",
+        "miến lươn Hà Nội",
+        "noodle shop Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Cơm Việt & Cơm Niêu (Rice Restaurant)",
+      "queries": [
+        "quán cơm niêu Hà Nội",
+        "cơm tấm Hà Nội",
+        "cơm gà Hội An Hà Nội",
+        "cơm văn phòng Hà Nội",
+        "cơm gia đình Hà Nội",
+        "rice restaurant Hanoi",
+        "claypot rice Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Bít tết & Steak (Steakhouse)",
+      "queries": [
+        "quán steak Hà Nội",
+        "bít tết Hà Nội",
+        "nhà hàng bít tết Hà Nội",
+        "steakhouse Hanoi",
+        "beefsteak restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Sushi & Sashimi (Sushi Restaurant)",
+      "queries": [
+        "quán sushi Hà Nội",
+        "nhà hàng sushi Hà Nội",
+        "sashimi tươi sống Hà Nội",
+        "sushi restaurant Hanoi",
+        "sushi bar Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Ramen & Udon (Japanese Noodles)",
+      "queries": [
+        "quán mì ramen Hà Nội",
+        "mì udon Hà Nội",
+        "ramen restaurant Hanoi",
+        "udon noodle restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Dim Sum & Sủi cảo (Dim Sum & Dumplings)",
+      "queries": [
+        "quán dimsum Hà Nội",
+        "nhà hàng dim sum Hà Nội",
+        "sủi cảo Hà Nội",
+        "dim sum restaurant Hanoi",
+        "dumpling restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Pizza & Burger (Fast Casual Western)",
+      "queries": [
+        "quán pizza Hà Nội",
+        "pizza restaurant Hanoi",
+        "tiệm hamburger Hà Nội",
+        "burger restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Ẩm thực Chay (Vegetarian & Vegan Restaurant)",
+      "queries": [
+        "quán cơm chay Hà Nội",
+        "nhà hàng chay Hà Nội",
+        "buffet chay Hà Nội",
+        "lẩu chay Hà Nội",
+        "vegetarian restaurant Hanoi",
+        "vegan restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Món Gà, Vịt, Ngỗng & Bồ câu (Poultry Restaurant)",
+      "queries": [
+        "quán gà tươi Hà Nội",
+        "gà nướng lu Hà Nội",
+        "gà rán Hà Nội",
+        "quán vịt quay Hà Nội",
+        "vịt nướng Hà Nội",
+        "lẩu vịt om sấu Hà Nội",
+        "chicken restaurant Hanoi",
+        "fried chicken Hanoi",
+        "roast duck restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Đặc sản Bò tơ, Dê núi, Lợn mán",
+      "queries": [
+        "bò tơ Hà Nội",
+        "quán lẩu bò Hà Nội",
+        "nhà hàng dê núi Hà Nội",
+        "thịt dê Ninh Bình Hà Nội",
+        "thịt lợn mán mẹt Hà Nội",
+        "goat meat restaurant Hanoi",
+        "beef restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "C. Nhà hàng theo món ăn & nguyên liệu đặc sản",
+      "category": "Cháo dinh dưỡng & Cháo đặc sản (Porridge Restaurant)",
+      "queries": [
+        "quán cháo Hà Nội",
+        "cháo sườn Hà Nội",
+        "cháo ếch Singapore Hà Nội",
+        "cháo lòng Hà Nội",
+        "porridge restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "D. Quán ăn bình dân & mô hình nhỏ",
+      "category": "Ẩm thực đường phố (Street Food & Food Court)",
+      "queries": [
+        "quán ăn đường phố Hà Nội",
+        "street food Hanoi",
+        "khu ẩm thực Hà Nội",
+        "food court Hanoi",
+        "chợ ẩm thực đêm Hà Nội"
+      ]
+    },
+    {
+      "group": "D. Quán ăn bình dân & mô hình nhỏ",
+      "category": "Cơm bình dân & Cơm văn phòng (Local Diner)",
+      "queries": [
+        "quán cơm bình dân Hà Nội",
+        "cơm văn phòng giao tận nơi Hà Nội",
+        "quán ăn bình dân ngon Hà Nội",
+        "local eatery Hanoi"
+      ]
+    },
+    {
+      "group": "D. Quán ăn bình dân & mô hình nhỏ",
+      "category": "Bánh mì & Đồ ăn nhanh đường phố",
+      "queries": [
+        "tiệm bánh mì Hà Nội",
+        "bánh mì chảo Hà Nội",
+        "bánh mì pate Hà Nội",
+        "sandwich shop Hanoi",
+        "vietnamese banh mi Hanoi"
+      ]
+    },
+    {
+      "group": "D. Quán ăn bình dân & mô hình nhỏ",
+      "category": "Đồ ăn vặt & Đồ mang đi (Snack Bar & Takeaway)",
+      "queries": [
+        "quán ăn vặt Hà Nội",
+        "tiệm ăn vặt học sinh Hà Nội",
+        "snack bar Hanoi",
+        "takeaway restaurant Hanoi",
+        "delivery restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "E. Cafe và đồ uống",
+      "category": "Cà phê & Specialty Coffee (Coffee Shop & Roastery)",
+      "queries": [
+        "quán cafe Hà Nội",
+        "quán cà phê đẹp Hà Nội",
+        "cà phê trứng Hà Nội",
+        "specialty coffee Hanoi",
+        "coffee shop Hanoi",
+        "coffee roastery Hanoi",
+        "cafe làm việc Hà Nội"
+      ]
+    },
+    {
+      "group": "E. Cafe và đồ uống",
+      "category": "Trà sữa, Trà chanh & Trà thảo mộc (Tea House & Bubble Tea)",
+      "queries": [
+        "quán trà sữa Hà Nội",
+        "tiệm trà chanh Hà Nội",
+        "quán trà đạo Hà Nội",
+        "tiệm trà thảo mộc Hà Nội",
+        "milk tea shop Hanoi",
+        "bubble tea shop Hanoi",
+        "tea house Hanoi"
+      ]
+    },
+    {
+      "group": "E. Cafe và đồ uống",
+      "category": "Nước ép & Sinh tố tươi (Juice & Smoothie Bar)",
+      "queries": [
+        "quán nước ép sinh tố Hà Nội",
+        "quán nước mía Hà Nội",
+        "fresh juice bar Hanoi",
+        "smoothie shop Hanoi"
+      ]
+    },
+    {
+      "group": "E. Cafe và đồ uống",
+      "category": "Bia hơi, Quán nhậu & Beer Garden (Beer Bar & Pub)",
+      "queries": [
+        "quán bia hơi Hà Nội",
+        "bia thủ công Hà Nội",
+        "quán bia tươi Hà Nội",
+        "beer garden Hanoi",
+        "craft beer bar Hanoi",
+        "brewpub Hanoi",
+        "quán nhậu lai rai Hà Nội",
+        "pub Hà Nội"
+      ]
+    },
+    {
+      "group": "E. Cafe và đồ uống",
+      "category": "Quán rượu, Cocktail Bar & Lounge (Wine & Cocktail Bar)",
+      "queries": [
+        "cocktail bar Hanoi",
+        "wine bar Hanoi",
+        "quán bar nhẹ nhàng Hà Nội",
+        "rooftop bar Hanoi",
+        "speakeasy bar Hanoi",
+        "lounge bar Hanoi"
+      ]
+    },
+    {
+      "group": "F. Bánh và món tráng miệng",
+      "category": "Tiệm bánh ngọt & Bánh sinh nhật (Bakery & Cake Shop)",
+      "queries": [
+        "tiệm bánh kem Hà Nội",
+        "tiệm bánh ngọt Hà Nội",
+        "bakery Hanoi",
+        "pastry shop Hanoi",
+        "cake shop Hanoi"
+      ]
+    },
+    {
+      "group": "F. Bánh và món tráng miệng",
+      "category": "Quán Chè & Tào phớ truyền thống (Sweet Soup & Tofu Pudding)",
+      "queries": [
+        "quán chè ngon Hà Nội",
+        "chè sầu riêng Hà Nội",
+        "chè bưởi Hà Nội",
+        "tào phớ Hà Nội",
+        "dessert shop Hanoi"
+      ]
+    },
+    {
+      "group": "F. Bánh và món tráng miệng",
+      "category": "Quán Kem & Gelato (Ice Cream & Gelato Shop)",
+      "queries": [
+        "tiệm kem ngon Hà Nội",
+        "quán kem tươi Hà Nội",
+        "gelato shop Hanoi",
+        "ice cream shop Hanoi"
+      ]
+    },
+    {
+      "group": "F. Bánh và món tráng miệng",
+      "category": "Bánh nướng & Đồ ăn vặt ngọt (Waffle, Donut, Pancake)",
+      "queries": [
+        "tiệm bánh donut Hà Nội",
+        "waffle shop Hanoi",
+        "tiệm bánh crepe Hà Nội"
+      ]
+    },
+    {
+      "group": "G. Địa điểm ăn uống chuyên biệt & bản địa",
+      "category": "Quán Ốc & Nhuyễn thể (Snail & Shellfish Eatery)",
+      "queries": [
+        "quán ốc luộc Hà Nội",
+        "quán ốc hương sốt trứng muối Hà Nội",
+        "hải sản ốc bình dân Hà Nội",
+        "snail restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "G. Địa điểm ăn uống chuyên biệt & bản địa",
+      "category": "Chả cá Lã Vọng & Món Cá sông (Fish Restaurant)",
+      "queries": [
+        "quán chả cá Lã Vọng Hà Nội",
+        "chả cá lăng Hà Nội",
+        "quán cá lăng sông Đà Hà Nội",
+        "fish restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "G. Địa điểm ăn uống chuyên biệt & bản địa",
+      "category": "Bánh cuốn & Món cuốn Việt Nam (Steamed Rice Rolls)",
+      "queries": [
+        "quán bánh cuốn nóng Hà Nội",
+        "bánh cuốn Thanh Trì Hà Nội",
+        "quán bánh xèo nem lụi Hà Nội"
+      ]
+    },
+    {
+      "group": "G. Địa điểm ăn uống chuyên biệt & bản địa",
+      "category": "Món Nhậu & Lòng dồi đặc sản (Offal & Izakaya Style)",
+      "queries": [
+        "quán lòng bò nướng Hà Nội",
+        "quán lòng lợn tiết canh Hà Nội",
+        "lẩu cháo lòng Hà Nội",
+        "quán nhậu đêm Hà Nội"
+      ]
+    },
+    {
+      "group": "H. Các mô hình F&B ngách & kết hợp",
+      "category": "Rooftop Dining & Sky Bar",
+      "queries": [
+        "nhà hàng rooftop Hà Nội",
+        "rooftop restaurant Hanoi",
+        "sky dining restaurant Hanoi"
+      ]
+    },
+    {
+      "group": "H. Các mô hình F&B ngách & kết hợp",
+      "category": "Cafe thú cưng & Board Game Cafe",
+      "queries": [
+        "cafe mèo Hà Nội",
+        "pet cafe Hanoi",
+        "board game cafe Hanoi"
+      ]
+    },
+    {
+      "group": "H. Các mô hình F&B ngách & kết hợp",
+      "category": "Bếp ăn trên mây & Giao hàng nhanh (Cloud Kitchen & Delivery)",
+      "queries": [
+        "bếp ăn online Hà Nội",
+        "cloud kitchen Hanoi",
+        "đặt đồ ăn đêm Hà Nội"
+      ]
+    }
+  ]
+}
