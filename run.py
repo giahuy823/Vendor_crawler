@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import signal
 import subprocess
 import time
 import shutil
@@ -152,39 +153,57 @@ def run_scrape(target_type, num_workers, show_browser, max_results=10000, custom
     print(f"[*] Đã xác nhận các thư mục: '{crawl_data_folder}/', '{links_workers_folder}/', '{flags_workers_folder}/'")
 
     print(f"[*] Đang khởi chạy {num_workers} tiến trình cào {label.lower()} song song...")
-    for idx, queries in enumerate(query_parts):
-        # Đảo ngược thứ tự cho các worker lẻ để quét xen kẽ ngược-xuôi
-        if idx % 2 == 1:
-            queries = queries[::-1]
+    launch_options = {}
+    if target_type == "restaurant":
+        pending = []
+        for idx, part in enumerate(query_parts, 1):
+            output = os.path.join(crawl_data_folder, f"data-scraper-restaurant-{idx}.json")
+            links = scraper_mod.pending_links_file(output, len(part))
+            if links:
+                pending.append(links)
+        if pending:
+            choice = scraper_mod.ask_resume_links(pending)
+            launch_options["env"] = dict(os.environ, RESTAURANT_RESUME_LINKS=choice)
+        if sys.platform == "win32":
+            launch_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            launch_options["start_new_session"] = True
+    elif sys.platform == "win32":
+        launch_options["creationflags"] = subprocess.CREATE_NEW_CONSOLE
 
-        queries_file = f"map_queries_{target_type}_{idx + 1}.json"
-        output_file = os.path.join(crawl_data_folder, f"data-scraper-{target_type}-{idx + 1}.json")
-
-        with open(queries_file, "w", encoding="utf-8") as f:
-            json.dump(queries, f, ensure_ascii=False, indent=2)
-
-        # Xóa file .done cũ của worker này nếu có
-        done_marker = output_file + ".done"
-        if os.path.exists(done_marker):
-            try:
-                os.remove(done_marker)
-            except Exception:
-                pass
-
-        worker_files.append((output_file, queries_file))
-
-        # Command khởi chạy worker
-        cmd = [sys.executable, script_name, output_file, queries_file, main_file, str(max_results)]
-        if show_browser:
-            cmd.append("--show-browser")
-
-        p = subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE if sys.platform == 'win32' else 0)
-        processes.append(p)
-        print(f"    - Worker {idx + 1} chạy với query: {queries_file} -> {output_file}")
-        time.sleep(2)
-
-    print(f"\n[*] Đang giám sát các worker cào {label.lower()}... (Nhấn Ctrl+C để dừng và gộp ngay)")
     try:
+        for idx, queries in enumerate(query_parts):
+            # Đảo ngược thứ tự cho các worker lẻ để quét xen kẽ ngược-xuôi
+            if idx % 2 == 1:
+                queries = queries[::-1]
+
+            queries_file = f"map_queries_{target_type}_{idx + 1}.json"
+            output_file = os.path.join(crawl_data_folder, f"data-scraper-{target_type}-{idx + 1}.json")
+
+            with open(queries_file, "w", encoding="utf-8") as f:
+                json.dump(queries, f, ensure_ascii=False, indent=2)
+
+            # Xóa file .done cũ của worker này nếu có
+            done_marker = output_file + ".done"
+            if os.path.exists(done_marker):
+                try:
+                    os.remove(done_marker)
+                except Exception:
+                    pass
+
+            worker_files.append((output_file, queries_file))
+
+            # Command khởi chạy worker
+            cmd = [sys.executable, script_name, output_file, queries_file, main_file, str(max_results)]
+            if show_browser:
+                cmd.append("--show-browser")
+
+            p = subprocess.Popen(cmd, **launch_options)
+            processes.append(p)
+            print(f"    - Worker {idx + 1} chạy với query: {queries_file} -> {output_file}")
+            time.sleep(2)
+
+        print(f"\n[*] Đang giám sát các worker cào {label.lower()}... (Nhấn Ctrl+C để dừng và gộp ngay)")
         while True:
             all_done = True
             status_strs = []
@@ -202,6 +221,14 @@ def run_scrape(target_type, num_workers, show_browser, max_results=10000, custom
             time.sleep(15)
     except KeyboardInterrupt:
         print("\n[!] Dừng cào sớm theo yêu cầu. Đang tắt các tiến trình...")
+        if target_type == "restaurant":
+            for p in processes:
+                if p.poll() is None:
+                    p.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
+            for p in processes:
+                p.wait()
+            merge_scraper_results(worker_files, main_file, extract_key, label, keep_checkpoints=True)
+            return
         for p in processes:
             try:
                 p.terminate()
@@ -212,16 +239,16 @@ def run_scrape(target_type, num_workers, show_browser, max_results=10000, custom
     merge_scraper_results(worker_files, main_file, extract_key, label)
 
 
-def merge_scraper_results(worker_files, main_file, extract_key, label="ĐỊA ĐIỂM"):
+def merge_scraper_results(worker_files, main_file, extract_key, label="ĐỊA ĐIỂM", keep_checkpoints=False):
     if not acquire_file_lock(main_file):
         return
     try:
-        _do_merge_scraper_results(worker_files, main_file, extract_key, label)
+        _do_merge_scraper_results(worker_files, main_file, extract_key, label, keep_checkpoints)
     finally:
         release_file_lock(main_file)
 
 
-def _do_merge_scraper_results(worker_files, main_file, extract_key, label):
+def _do_merge_scraper_results(worker_files, main_file, extract_key, label, keep_checkpoints=False):
     main_records = []
     if os.path.exists(main_file):
         try:
@@ -285,6 +312,9 @@ def _do_merge_scraper_results(worker_files, main_file, extract_key, label):
     print(f"   - Bỏ qua trùng lặp (chống trùng chéo): {skipped_duplicates}")
     print(f"   - Tổng số địa điểm hiện tại trong {main_file}: {len(main_records)}")
     print("=" * 60)
+
+    if keep_checkpoints:
+        return
 
     # Dọn dẹp tệp tạm
     for output_file, queries_file in worker_files:
