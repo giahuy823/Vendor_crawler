@@ -1176,195 +1176,142 @@ def scrape_google_maps_multi(queries, max_results=5000, output_file="data_restau
 
 # ==================== KHU VỰC KHỞI CHẠY SCRIPT ====================
 def build_full_query_list(exclude_areas=None):
-    """
-    Xây dựng đầy đủ danh sách query tìm nhà hàng/quán ăn cho toàn bộ 2 tỉnh: Bắc Giang, Bắc Ninh.
-    Bao gồm toàn bộ các thành phố, thị xã, huyện cùng tất cả phường, xã, thị trấn và địa danh nổi tiếng.
-    Tất cả các query đều được neo (anchor) địa lý bằng hậu tố "Bắc Giang", "Bắc Ninh" để chống nhảy map.
-    exclude_areas: tập hợp tên khu vực muốn BỎ QUA.
+    """Tạo query nhà hàng cho danh sách khu vực Đà Nẵng và Quảng Nam.
+    exclude_areas chứa tên khu vực đầy đủ, gồm cả quận/huyện và tỉnh/thành.
     """
     exclude_areas = set(exclude_areas or [])
 
-    # 1. Các khu vực thuộc tỉnh Bắc Giang -> Neo bằng "Bắc Giang"
-    bacgiang_areas = [
-        # --- Thành phố Bắc Giang (21 phường, 10 xã) ---
-        "Thành phố Bắc Giang Bắc Giang", "Bắc Giang Bắc Giang", "Chùa Vĩnh Nghiêm Bắc Giang Bắc Giang",
-        "Thành cổ Xương Giang Bắc Giang", "phường Dĩnh Kế Bắc Giang Bắc Giang", "phường Đa Mai Bắc Giang Bắc Giang",
-        "phường Hoàng Văn Thụ Bắc Giang Bắc Giang", "phường Lê Lợi Bắc Giang Bắc Giang", "phường Mỹ Độ Bắc Giang Bắc Giang",
-        "phường Ngô Quyền Bắc Giang Bắc Giang", "phường Thọ Xương Bắc Giang Bắc Giang", "phường Trần Nguyên Hãn Bắc Giang Bắc Giang",
-        "phường Trần Phú Bắc Giang Bắc Giang", "phường Xương Giang Bắc Giang Bắc Giang", "phường Nham Biền Bắc Giang Bắc Giang",
-        "phường Tân An Bắc Giang Bắc Giang", "phường Cảnh Thụy Bắc Giang Bắc Giang", "phường Đồng Sơn Bắc Giang Bắc Giang",
-        "phường Dĩnh Trì Bắc Giang Bắc Giang", "phường Hương Gián Bắc Giang Bắc Giang", "phường Nội Hoàng Bắc Giang Bắc Giang",
-        "phường Song Khê Bắc Giang Bắc Giang", "phường Song Mai Bắc Giang Bắc Giang", "phường Tân Mỹ Bắc Giang Bắc Giang",
-        "phường Tân Tiến Bắc Giang Bắc Giang", "xã Đồng Phúc Bắc Giang Bắc Giang", "xã Đồng Việt Bắc Giang Bắc Giang",
-        "xã Đức Giang Bắc Giang Bắc Giang", "xã Lãng Sơn Bắc Giang Bắc Giang", "xã Quỳnh Sơn Bắc Giang Bắc Giang",
-        "xã Tân Liễu Bắc Giang Bắc Giang", "xã Tiến Dũng Bắc Giang Bắc Giang", "xã Trí Yên Bắc Giang Bắc Giang",
-        "xã Tư Mại Bắc Giang Bắc Giang", "xã Xuân Phú Bắc Giang Bắc Giang",
+    # 1. Các khu vực thuộc thành phố Đà Nẵng -> Neo bằng "Đà Nẵng"
+    danang_areas = [
+        # --- Quận Cẩm Lệ (6 phường) ---
+        "Hòa An Cẩm Lệ Đà Nẵng", "Hòa Phát Cẩm Lệ Đà Nẵng", "Hòa Thọ Đông Cẩm Lệ Đà Nẵng", "Hòa Thọ Tây Cẩm Lệ Đà Nẵng", "Khuê Trung Cẩm Lệ Đà Nẵng", "Hòa Xuân Cẩm Lệ Đà Nẵng",
 
-        # --- Thị xã Chũ (5 phường, 5 xã) ---
-        "Thị xã Chũ Bắc Giang", "Chũ Bắc Giang", "phường Chũ Chũ Bắc Giang",
-        "phường Hồng Giang Chũ Bắc Giang", "phường Phượng Sơn Chũ Bắc Giang", "phường Thanh Hải Chũ Bắc Giang",
-        "phường Trù Hựu Chũ Bắc Giang", "xã Kiên Lao Chũ Bắc Giang", "xã Kiên Thành Chũ Bắc Giang",
-        "xã Mỹ An Chũ Bắc Giang", "xã Nam Dương Chũ Bắc Giang", "xã Quý Sơn Chũ Bắc Giang",
+        # --- Quận Hải Châu (13 phường) ---
+        "Thanh Bình Hải Châu Đà Nẵng", "Thuận Phước Hải Châu Đà Nẵng", "Thạch Thang Hải Châu Đà Nẵng", "Hải Châu I Hải Châu Đà Nẵng", "Hải Châu II Hải Châu Đà Nẵng",
+        "Phước Ninh Hải Châu Đà Nẵng", "Nam Dương Hải Châu Đà Nẵng", "Bình Hiên Hải Châu Đà Nẵng", "Bình Thuận Hải Châu Đà Nẵng", "Hòa Thuận Đông Hải Châu Đà Nẵng",
+        "Hòa Thuận Tây Hải Châu Đà Nẵng", "Hòa Cường Bắc Hải Châu Đà Nẵng", "Hòa Cường Nam Hải Châu Đà Nẵng",
 
-        # --- Thị xã Việt Yên (9 phường, 8 xã) ---
-        "Thị xã Việt Yên Bắc Giang", "Việt Yên Bắc Giang", "Chùa Bổ Đà Bắc Giang",
-        "Khu công nghiệp Vân Trung Bắc Giang", "Khu công nghiệp Quang Châu Bắc Giang", "phường Bích Động Việt Yên Bắc Giang",
-        "phường Hồng Thái Việt Yên Bắc Giang", "phường Nếnh Việt Yên Bắc Giang", "phường Ninh Sơn Việt Yên Bắc Giang",
-        "phường Quang Châu Việt Yên Bắc Giang", "phường Quảng Minh Việt Yên Bắc Giang", "phường Tăng Tiến Việt Yên Bắc Giang",
-        "phường Tự Lạn Việt Yên Bắc Giang", "phường Vân Trung Việt Yên Bắc Giang", "xã Hương Mai Việt Yên Bắc Giang",
-        "xã Minh Đức Việt Yên Bắc Giang", "xã Nghĩa Trung Việt Yên Bắc Giang", "xã Thượng Lan Việt Yên Bắc Giang",
-        "xã Tiên Sơn Việt Yên Bắc Giang", "xã Trung Sơn Việt Yên Bắc Giang", "xã Vân Hà Việt Yên Bắc Giang",
-        "xã Việt Tiến Việt Yên Bắc Giang",
+        # --- Quận Liên Chiểu (5 phường) ---
+        "Hòa Hiệp Bắc Liên Chiểu Đà Nẵng", "Hòa Hiệp Nam Liên Chiểu Đà Nẵng", "Hòa Khánh Bắc Liên Chiểu Đà Nẵng", "Hòa Khánh Nam Liên Chiểu Đà Nẵng", "Hòa Minh Liên Chiểu Đà Nẵng",
 
-        # --- Huyện Hiệp Hòa (2 thị trấn, 17 xã) ---
-        "Huyện Hiệp Hòa Bắc Giang", "Hiệp Hòa Bắc Giang", "thị trấn Thắng Hiệp Hòa Bắc Giang",
-        "thị trấn Bắc Lý Hiệp Hòa Bắc Giang", "xã Châu Minh Hiệp Hòa Bắc Giang", "xã Đại Thành Hiệp Hòa Bắc Giang",
-        "xã Đoan Bái Hiệp Hòa Bắc Giang", "xã Đông Lỗ Hiệp Hòa Bắc Giang", "xã Danh Thắng Hiệp Hòa Bắc Giang",
-        "xã Hoàng An Hiệp Hòa Bắc Giang", "xã Hoàng Vân Hiệp Hòa Bắc Giang", "xã Hòa Sơn Hiệp Hòa Bắc Giang",
-        "xã Hợp Thịnh Hiệp Hòa Bắc Giang", "xã Hùng Thái Hiệp Hòa Bắc Giang", "xã Lương Phong Hiệp Hòa Bắc Giang",
-        "xã Mai Đình Hiệp Hòa Bắc Giang", "xã Mai Trung Hiệp Hòa Bắc Giang", "xã Ngọc Sơn Hiệp Hòa Bắc Giang",
-        "xã Quang Minh Hiệp Hòa Bắc Giang", "xã Thái Sơn Hiệp Hòa Bắc Giang", "xã Thường Thắng Hiệp Hòa Bắc Giang",
-        "xã Xuân Cẩm Hiệp Hòa Bắc Giang",
+        # --- Quận Ngũ Hành Sơn (4 phường) ---
+        "Mỹ An Ngũ Hành Sơn Đà Nẵng", "Khuê Mỹ Ngũ Hành Sơn Đà Nẵng", "Hòa Quý Ngũ Hành Sơn Đà Nẵng", "Hòa Hải Ngũ Hành Sơn Đà Nẵng",
 
-        # --- Huyện Lạng Giang (2 thị trấn, 17 xã) ---
-        "Huyện Lạng Giang Bắc Giang", "Lạng Giang Bắc Giang", "thị trấn Vôi Lạng Giang Bắc Giang",
-        "thị trấn Kép Lạng Giang Bắc Giang", "xã An Hà Lạng Giang Bắc Giang", "xã Đại Lâm Lạng Giang Bắc Giang",
-        "xã Đào Mỹ Lạng Giang Bắc Giang", "xã Dương Đức Lạng Giang Bắc Giang", "xã Hương Lạc Lạng Giang Bắc Giang",
-        "xã Hương Sơn Lạng Giang Bắc Giang", "xã Mỹ Hà Lạng Giang Bắc Giang", "xã Mỹ Thái Lạng Giang Bắc Giang",
-        "xã Nghĩa Hòa Lạng Giang Bắc Giang", "xã Nghĩa Hưng Lạng Giang Bắc Giang", "xã Quang Thịnh Lạng Giang Bắc Giang",
-        "xã Tân Dĩnh Lạng Giang Bắc Giang", "xã Tân Hưng Lạng Giang Bắc Giang", "xã Tân Thanh Lạng Giang Bắc Giang",
-        "xã Thái Đào Lạng Giang Bắc Giang", "xã Tiên Lục Lạng Giang Bắc Giang", "xã Xuân Hương Lạng Giang Bắc Giang",
-        "xã Xương Lâm Lạng Giang Bắc Giang", "xã Yên Mỹ Lạng Giang Bắc Giang",
+        # --- Quận Sơn Trà (7 phường) ---
+        "An Hải Bắc Sơn Trà Đà Nẵng", "An Hải Đông Sơn Trà Đà Nẵng", "An Hải Tây Sơn Trà Đà Nẵng", "Mân Thái Sơn Trà Đà Nẵng",
+        "Nại Hiên Đông Sơn Trà Đà Nẵng", "Phước Mỹ Sơn Trà Đà Nẵng", "Thọ Quang Sơn Trà Đà Nẵng",
 
-        # --- Huyện Lục Nam (2 thị trấn, 22 xã) ---
-        "Huyện Lục Nam Bắc Giang", "Lục Nam Bắc Giang", "Suối Mỡ Lục Nam Bắc Giang",
-        "thị trấn Đồi Ngô Lục Nam Bắc Giang", "thị trấn Phương Sơn Lục Nam Bắc Giang", "xã Bắc Lũng Lục Nam Bắc Giang",
-        "xã Bảo Đài Lục Nam Bắc Giang", "xã Bảo Sơn Lục Nam Bắc Giang", "xã Bình Sơn Lục Nam Bắc Giang",
-        "xã Cẩm Lý Lục Nam Bắc Giang", "xã Chu Điện Lục Nam Bắc Giang", "xã Cương Sơn Lục Nam Bắc Giang",
-        "xã Đan Hội Lục Nam Bắc Giang", "xã Đông Hưng Lục Nam Bắc Giang", "xã Đông Phú Lục Nam Bắc Giang",
-        "xã Huyền Sơn Lục Nam Bắc Giang", "xã Khám Lạng Lục Nam Bắc Giang", "xã Lan Mẫu Lục Nam Bắc Giang",
-        "xã Lục Sơn Lục Nam Bắc Giang", "xã Nghĩa Phương Lục Nam Bắc Giang", "xã Tam Dị Lục Nam Bắc Giang",
-        "xã Thanh Lâm Lục Nam Bắc Giang", "xã Tiên Nha Lục Nam Bắc Giang", "xã Trường Giang Lục Nam Bắc Giang",
-        "xã Trường Sơn Lục Nam Bắc Giang", "xã Vô Tranh Lục Nam Bắc Giang", "xã Vũ Xá Lục Nam Bắc Giang",
-        "xã Yên Sơn Lục Nam Bắc Giang",
+        # --- Quận Thanh Khê (10 phường) ---
+        "An Khê Thanh Khê Đà Nẵng", "Hòa Khê Thanh Khê Đà Nẵng", "Tam Thuận Thanh Khê Đà Nẵng", "Tân Chính Thanh Khê Đà Nẵng", "Thanh Khê Đông Thanh Khê Đà Nẵng",
+        "Thanh Khê Tây Thanh Khê Đà Nẵng", "Chính Gián Thanh Khê Đà Nẵng", "Thạc Gián Thanh Khê Đà Nẵng", "Vĩnh Trung Thanh Khê Đà Nẵng", "Xuân Hà Thanh Khê Đà Nẵng",
 
-        # --- Huyện Lục Ngạn (2 thị trấn, 17 xã) ---
-        "Huyện Lục Ngạn Bắc Giang", "Lục Ngạn Bắc Giang", "Hồ Cấm Sơn Bắc Giang",
-        "Hồ Khuôn Thần Bắc Giang", "thị trấn Phì Điền Lục Ngạn Bắc Giang", "thị trấn Biển Động Lục Ngạn Bắc Giang",
-        "xã Biên Sơn Lục Ngạn Bắc Giang", "xã Cấm Sơn Lục Ngạn Bắc Giang", "xã Đèo Gia Lục Ngạn Bắc Giang",
-        "xã Đồng Cốc Lục Ngạn Bắc Giang", "xã Giáp Sơn Lục Ngạn Bắc Giang", "xã Hộ Đáp Lục Ngạn Bắc Giang",
-        "xã Kim Sơn Lục Ngạn Bắc Giang", "xã Phong Minh Lục Ngạn Bắc Giang", "xã Phong Vân Lục Ngạn Bắc Giang",
-        "xã Phú Nhuận Lục Ngạn Bắc Giang", "xã Sa Lý Lục Ngạn Bắc Giang", "xã Sơn Hải Lục Ngạn Bắc Giang",
-        "xã Tân Hoa Lục Ngạn Bắc Giang", "xã Tân Lập Lục Ngạn Bắc Giang", "xã Tân Mộc Lục Ngạn Bắc Giang",
-        "xã Tân Quang Lục Ngạn Bắc Giang", "xã Tân Sơn Lục Ngạn Bắc Giang",
+        # --- Huyện Hòa Vang (11 xã) ---
+        "Hòa Bắc Hòa Vang Đà Nẵng", "Hòa Liên Hòa Vang Đà Nẵng", "Hòa Ninh Hòa Vang Đà Nẵng", "Hòa Sơn Hòa Vang Đà Nẵng", "Hòa Nhơn Hòa Vang Đà Nẵng", "Hòa Phú Hòa Vang Đà Nẵng",
+        "Hòa Phong Hòa Vang Đà Nẵng", "Hòa Khương Hòa Vang Đà Nẵng", "Hòa Tiến Hòa Vang Đà Nẵng", "Hòa Châu Hòa Vang Đà Nẵng", "Hòa Phước Hòa Vang Đà Nẵng",
 
-        # --- Huyện Sơn Động (2 thị trấn, 15 xã) ---
-        "Huyện Sơn Động Bắc Giang", "Sơn Động Bắc Giang", "Khu du lịch Tây Yên Tử Bắc Giang",
-        "thị trấn An Châu Sơn Động Bắc Giang", "thị trấn Tây Yên Tử Sơn Động Bắc Giang", "xã An Bá Sơn Động Bắc Giang",
-        "xã An Lạc Sơn Động Bắc Giang", "xã Cẩm Đàn Sơn Động Bắc Giang", "xã Dương Hưu Sơn Động Bắc Giang",
-        "xã Đại Sơn Sơn Động Bắc Giang", "xã Giáo Liêm Sơn Động Bắc Giang", "xã Hữu Sản Sơn Động Bắc Giang",
-        "xã Lệ Viễn Sơn Động Bắc Giang", "xã Long Sơn Sơn Động Bắc Giang", "xã Phúc Sơn Sơn Động Bắc Giang",
-        "xã Thanh Luận Sơn Động Bắc Giang", "xã Tuấn Đạo Sơn Động Bắc Giang", "xã Vân Sơn Sơn Động Bắc Giang",
-        "xã Vĩnh An Sơn Động Bắc Giang", "xã Yên Định Sơn Động Bắc Giang",
-
-        # --- Huyện Tân Yên (2 thị trấn, 17 xã) ---
-        "Huyện Tân Yên Bắc Giang", "Tân Yên Bắc Giang", "thị trấn Cao Thượng Tân Yên Bắc Giang",
-        "thị trấn Nhã Nam Tân Yên Bắc Giang", "xã An Dương Tân Yên Bắc Giang", "xã Cao Xá Tân Yên Bắc Giang",
-        "xã Đại Hóa Tân Yên Bắc Giang", "xã Hợp Đức Tân Yên Bắc Giang", "xã Lam Sơn Tân Yên Bắc Giang",
-        "xã Lan Giới Tân Yên Bắc Giang", "xã Liên Chung Tân Yên Bắc Giang", "xã Liên Sơn Tân Yên Bắc Giang",
-        "xã Ngọc Châu Tân Yên Bắc Giang", "xã Ngọc Lý Tân Yên Bắc Giang", "xã Ngọc Thiện Tân Yên Bắc Giang",
-        "xã Ngọc Vân Tân Yên Bắc Giang", "xã Phúc Hòa Tân Yên Bắc Giang", "xã Phúc Sơn Tân Yên Bắc Giang",
-        "xã Quang Tiến Tân Yên Bắc Giang", "xã Quế Nham Tân Yên Bắc Giang", "xã Song Vân Tân Yên Bắc Giang",
-        "xã Tân Trung Tân Yên Bắc Giang", "xã Việt Lập Tân Yên Bắc Giang", "xã Việt Ngọc Tân Yên Bắc Giang",
-
-        # --- Huyện Yên Thế (2 thị trấn, 15 xã) ---
-        "Huyện Yên Thế Bắc Giang", "Yên Thế Bắc Giang", "Khu di tích Hoàng Hoa Thám Bắc Giang",
-        "thị trấn Phồn Xương Yên Thế Bắc Giang", "thị trấn Bố Hạ Yên Thế Bắc Giang", "xã An Thượng Yên Thế Bắc Giang",
-        "xã Canh Nậu Yên Thế Bắc Giang", "xã Đông Sơn Yên Thế Bắc Giang", "xã Đồng Hưu Yên Thế Bắc Giang",
-        "xã Đồng Kỳ Yên Thế Bắc Giang", "xã Đồng Lạc Yên Thế Bắc Giang", "xã Đồng Tâm Yên Thế Bắc Giang",
-        "xã Đồng Tiến Yên Thế Bắc Giang", "xã Đồng Vương Yên Thế Bắc Giang", "xã Hương Vĩ Yên Thế Bắc Giang",
-        "xã Tam Hiệp Yên Thế Bắc Giang", "xã Tam Tiến Yên Thế Bắc Giang", "xã Tân Hiệp Yên Thế Bắc Giang",
-        "xã Tân Sỏi Yên Thế Bắc Giang", "xã Tiến Thắng Yên Thế Bắc Giang", "xã Xuân Lương Yên Thế Bắc Giang",
-
+        # --- Huyện Hoàng Sa (Không phân chia) ---
+        # Không có đơn vị hành chính cấp xã
     ]
 
-    # 2. Các khu vực thuộc tỉnh Bắc Ninh -> Neo bằng "Bắc Ninh"
-    bacninh_areas = [
-        # --- Thành phố Bắc Ninh (17 phường) ---
-        "Thành phố Bắc Ninh Bắc Ninh", "Bắc Ninh Bắc Ninh", "Đền Bà Chúa Kho Bắc Ninh",
-        "Chùa Dâu Bắc Ninh Bắc Ninh", "Trung tâm Văn hóa Kinh Bắc Bắc Ninh", "phường Đáp Cầu Bắc Ninh Bắc Ninh",
-        "phường Đại Phúc Bắc Ninh Bắc Ninh", "phường Hạp Lĩnh Bắc Ninh Bắc Ninh", "phường Hòa Long Bắc Ninh Bắc Ninh",
-        "phường Khắc Niệm Bắc Ninh Bắc Ninh", "phường Khúc Xuyên Bắc Ninh Bắc Ninh", "phường Kinh Bắc Bắc Ninh Bắc Ninh",
-        "phường Nam Sơn Bắc Ninh Bắc Ninh", "phường Ninh Xá Bắc Ninh Bắc Ninh", "phường Phong Khê Bắc Ninh Bắc Ninh",
-        "phường Suối Hoa Bắc Ninh Bắc Ninh", "phường Thị Cầu Bắc Ninh Bắc Ninh", "phường Tiền Ninh Vệ Bắc Ninh Bắc Ninh",
-        "phường Vân Dương Bắc Ninh Bắc Ninh", "phường Vạn An Bắc Ninh Bắc Ninh", "phường Võ Cường Bắc Ninh Bắc Ninh",
-        "phường Vũ Ninh Bắc Ninh Bắc Ninh",
+    # 2. Các khu vực thuộc tỉnh Quảng Nam -> Neo bằng "Quảng Nam"
+    quangnam_areas = [
+        # --- Thị xã Điện Bàn (7 phường, 13 xã) ---
+        "Vĩnh Điện Điện Bàn Quảng Nam", "Điện Ngọc Điện Bàn Quảng Nam", "Điện Dương Điện Bàn Quảng Nam", "Điện Nam Bắc Điện Bàn Quảng Nam", "Điện Nam Trung Điện Bàn Quảng Nam",
+        "Điện Nam Đông Điện Bàn Quảng Nam", "Điện Thắng Bắc Điện Bàn Quảng Nam",
+        "Điện Tiến Điện Bàn Quảng Nam", "Điện Hòa Điện Bàn Quảng Nam", "Điện Thắng Trung Điện Bàn Quảng Nam", "Điện Thắng Nam Điện Bàn Quảng Nam", "Điện Hồng Điện Bàn Quảng Nam",
+        "Điện Thọ Điện Bàn Quảng Nam", "Điện Phước Điện Bàn Quảng Nam", "Điện An Điện Bàn Quảng Nam", "Điện Quang Điện Bàn Quảng Nam", "Điện Trung Điện Bàn Quảng Nam",
+        "Điện Phong Điện Bàn Quảng Nam", "Điện Minh Điện Bàn Quảng Nam", "Điện Phương Điện Bàn Quảng Nam",
 
-        # --- Thành phố Từ Sơn (12 phường) ---
-        "Thành phố Từ Sơn Bắc Ninh", "Từ Sơn Bắc Ninh", "Đền Đô Từ Sơn Bắc Ninh",
-        "Làng gỗ Đồng Kỵ Bắc Ninh", "phường Châu Khê Từ Sơn Bắc Ninh", "phường Đình Bảng Từ Sơn Bắc Ninh",
-        "phường Đồng Kỵ Từ Sơn Bắc Ninh", "phường Đồng Nguyên Từ Sơn Bắc Ninh", "phường Đông Ngàn Từ Sơn Bắc Ninh",
-        "phường Hương Mạc Từ Sơn Bắc Ninh", "phường Phù Chẩn Từ Sơn Bắc Ninh", "phường Phù Khê Từ Sơn Bắc Ninh",
-        "phường Tam Sơn Từ Sơn Bắc Ninh", "phường Tân Hồng Từ Sơn Bắc Ninh", "phường Trang Hạ Từ Sơn Bắc Ninh",
-        "phường Tương Giang Từ Sơn Bắc Ninh",
+        # --- Huyện Thăng Bình (1 thị trấn, 21 xã) ---
+        "Hà Lam Thăng Bình Quảng Nam",
+        "Bình Dương Thăng Bình Quảng Nam", "Bình Giang Thăng Bình Quảng Nam", "Bình Nguyên Thăng Bình Quảng Nam", "Bình Phục Thăng Bình Quảng Nam", "Bình Triều Thăng Bình Quảng Nam",
+        "Bình Đào Thăng Bình Quảng Nam", "Bình Minh Thăng Bình Quảng Nam", "Bình Lãnh Thăng Bình Quảng Nam", "Bình Trị Thăng Bình Quảng Nam", "Bình Định Thăng Bình Quảng Nam",
+        "Bình Quý Thăng Bình Quảng Nam", "Bình Phú Thăng Bình Quảng Nam", "Bình Chánh Thăng Bình Quảng Nam", "Bình Tú Thăng Bình Quảng Nam", "Bình Sa Thăng Bình Quảng Nam",
+        "Bình Hải Thăng Bình Quảng Nam", "Bình Quế Thăng Bình Quảng Nam", "Bình An Thăng Bình Quảng Nam", "Bình Trung Thăng Bình Quảng Nam", "Bình Nam Thăng Bình Quảng Nam", "Bình Thạnh Thăng Bình Quảng Nam",
 
-        # --- Thị xã Quế Võ (11 phường, 9 xã) ---
-        "Thị xã Quế Võ Bắc Ninh", "Quế Võ Bắc Ninh", "Khu công nghiệp Quế Võ Bắc Ninh",
-        "phường Bằng An Quế Võ Bắc Ninh", "phường Bồng Lai Quế Võ Bắc Ninh", "phường Cách Bi Quế Võ Bắc Ninh",
-        "phường Đại Xuân Quế Võ Bắc Ninh", "phường Nhân Hòa Quế Võ Bắc Ninh", "phường Phố Mới Quế Võ Bắc Ninh",
-        "phường Phù Lương Quế Võ Bắc Ninh", "phường Phương Liễu Quế Võ Bắc Ninh", "phường Phượng Mao Quế Võ Bắc Ninh",
-        "phường Quế Tân Quế Võ Bắc Ninh", "phường Việt Hùng Quế Võ Bắc Ninh", "xã Châu Phong Quế Võ Bắc Ninh",
-        "xã Chi Lăng Quế Võ Bắc Ninh", "xã Đào Viên Quế Võ Bắc Ninh", "xã Đức Long Quế Võ Bắc Ninh",
-        "xã Hán Quảng Quế Võ Bắc Ninh", "xã Mộ Đạo Quế Võ Bắc Ninh", "xã Ngọc Xá Quế Võ Bắc Ninh",
-        "xã Phù Lãng Quế Võ Bắc Ninh", "xã Yên Giả Quế Võ Bắc Ninh",
+        # --- Huyện Núi Thành (1 thị trấn, 16 xã) ---
+        "Núi Thành Núi Thành Quảng Nam",
+        "Tam Xuân I Núi Thành Quảng Nam", "Tam Xuân II Núi Thành Quảng Nam", "Tam Tiến Núi Thành Quảng Nam", "Tam Anh Bắc Núi Thành Quảng Nam", "Tam Anh Nam Núi Thành Quảng Nam",
+        "Tam Hòa Núi Thành Quảng Nam", "Tam Hiệp Núi Thành Quảng Nam", "Tam Quang Núi Thành Quảng Nam", "Tam Nghĩa Núi Thành Quảng Nam", "Tam Mỹ Tây Núi Thành Quảng Nam",
+        "Tam Mỹ Đông Núi Thành Quảng Nam", "Tam Trà Núi Thành Quảng Nam", "Tam Thạnh Núi Thành Quảng Nam", "Tam Sơn Núi Thành Quảng Nam", "Tam Thăng Núi Thành Quảng Nam", "Tam Phú Núi Thành Quảng Nam",
 
-        # --- Thị xã Thuận Thành (10 phường, 8 xã) ---
-        "Thị xã Thuận Thành Bắc Ninh", "Thuận Thành Bắc Ninh", "Chùa Bút Tháp Bắc Ninh",
-        "Làng tranh Đông Hồ Bắc Ninh", "phường An Bình Thuận Thành Bắc Ninh", "phường Gia Đông Thuận Thành Bắc Ninh",
-        "phường Hà Mãn Thuận Thành Bắc Ninh", "phường Hồ Thuận Thành Bắc Ninh", "phường Ninh Xá Thuận Thành Bắc Ninh",
-        "phường Song Hồ Thuận Thành Bắc Ninh", "phường Thanh Khương Thuận Thành Bắc Ninh", "phường Trạm Lộ Thuận Thành Bắc Ninh",
-        "phường Trí Quả Thuận Thành Bắc Ninh", "phường Xuân Lâm Thuận Thành Bắc Ninh", "xã Đại Đồng Thành Thuận Thành Bắc Ninh",
-        "xã Đình Tổ Thuận Thành Bắc Ninh", "xã Hoài Thượng Thuận Thành Bắc Ninh", "xã Mão Điền Thuận Thành Bắc Ninh",
-        "xã Nghĩa Đạo Thuận Thành Bắc Ninh", "xã Ngũ Thái Thuận Thành Bắc Ninh", "xã Nguyệt Đức Thuận Thành Bắc Ninh",
-        "xã Song Liễu Thuận Thành Bắc Ninh",
+        # --- Huyện Đại Lộc (1 thị trấn, 17 xã) ---
+        "Ái Nghĩa Đại Lộc Quảng Nam",
+        "Đại Sơn Đại Lộc Quảng Nam", "Đại Lãnh Đại Lộc Quảng Nam", "Đại Hưng Đại Lộc Quảng Nam", "Đại Hồng Đại Lộc Quảng Nam", "Đại Đồng Đại Lộc Quảng Nam",
+        "Đại Quang Đại Lộc Quảng Nam", "Đại Nghĩa Đại Lộc Quảng Nam", "Đại Hiệp Đại Lộc Quảng Nam", "Đại Thạnh Đại Lộc Quảng Nam", "Đại Chánh Đại Lộc Quảng Nam",
+        "Đại Tân Đại Lộc Quảng Nam", "Đại Phong Đại Lộc Quảng Nam", "Đại Minh Đại Lộc Quảng Nam", "Đại Cường Đại Lộc Quảng Nam", "Đại An Đại Lộc Quảng Nam",
+        "Đại Thắng Đại Lộc Quảng Nam", "Đại Phước Đại Lộc Quảng Nam",
 
-        # --- Huyện Yên Phong (1 thị trấn, 13 xã) ---
-        "Huyện Yên Phong Bắc Ninh", "Yên Phong Bắc Ninh", "Khu công nghiệp Yên Phong Bắc Ninh",
-        "Samsung Bắc Ninh Bắc Ninh", "thị trấn Chờ Yên Phong Bắc Ninh", "xã Đông Phong Yên Phong Bắc Ninh",
-        "xã Đông Thọ Yên Phong Bắc Ninh", "xã Đông Tiến Yên Phong Bắc Ninh", "xã Dũng Liệt Yên Phong Bắc Ninh",
-        "xã Hòa Tiến Yên Phong Bắc Ninh", "xã Long Châu Yên Phong Bắc Ninh", "xã Tam Đa Yên Phong Bắc Ninh",
-        "xã Tam Giang Yên Phong Bắc Ninh", "xã Thụy Hòa Yên Phong Bắc Ninh", "xã Trung Nghĩa Yên Phong Bắc Ninh",
-        "xã Văn Môn Yên Phong Bắc Ninh", "xã Yên Phụ Yên Phong Bắc Ninh", "xã Yên Trung Yên Phong Bắc Ninh",
+        # --- Huyện Duy Xuyên (1 thị trấn, 13 xã) ---
+        "Nam Phước Duy Xuyên Quảng Nam",
+        "Duy Thu Duy Xuyên Quảng Nam", "Duy Phú Duy Xuyên Quảng Nam", "Duy Tân Duy Xuyên Quảng Nam", "Duy Hòa Duy Xuyên Quảng Nam", "Duy Châu Duy Xuyên Quảng Nam",
+        "Duy Trinh Duy Xuyên Quảng Nam", "Duy Sơn Duy Xuyên Quảng Nam", "Duy Trung Duy Xuyên Quảng Nam", "Duy Phước Duy Xuyên Quảng Nam", "Duy Thành Duy Xuyên Quảng Nam",
+        "Duy Vinh Duy Xuyên Quảng Nam", "Duy Nghĩa Duy Xuyên Quảng Nam", "Duy Hải Duy Xuyên Quảng Nam",
 
-        # --- Huyện Tiên Du (1 thị trấn, 13 xã) ---
-        "Huyện Tiên Du Bắc Ninh", "Tiên Du Bắc Ninh", "Chùa Phật Tích Bắc Ninh",
-        "Đồi Lim Bắc Ninh", "thị trấn Lim Tiên Du Bắc Ninh", "xã Cảnh Hưng Tiên Du Bắc Ninh",
-        "xã Đại Đồng Tiên Du Bắc Ninh", "xã Hiên Vân Tiên Du Bắc Ninh", "xã Hoàn Sơn Tiên Du Bắc Ninh",
-        "xã Lạc Vệ Tiên Du Bắc Ninh", "xã Liên Bão Tiên Du Bắc Ninh", "xã Minh Đạo Tiên Du Bắc Ninh",
-        "xã Nội Duệ Tiên Du Bắc Ninh", "xã Phật Tích Tiên Du Bắc Ninh", "xã Phú Lâm Tiên Du Bắc Ninh",
-        "xã Tân Chi Tiên Du Bắc Ninh", "xã Tri Phương Tiên Du Bắc Ninh", "xã Việt Đoàn Tiên Du Bắc Ninh",
+        # --- Thành phố Tam Kỳ (9 phường, 4 xã) ---
+        "An Mỹ Tam Kỳ Quảng Nam", "An Xuân Tam Kỳ Quảng Nam", "An Sơn Tam Kỳ Quảng Nam", "Trường Xuân Tam Kỳ Quảng Nam", "An Phú Tam Kỳ Quảng Nam",
+        "Hòa Hương Tam Kỳ Quảng Nam", "Phước Hòa Tam Kỳ Quảng Nam", "Tân Thạnh Tam Kỳ Quảng Nam", "Hòa Thuận Tam Kỳ Quảng Nam",
+        "Tam Ngọc Tam Kỳ Quảng Nam", "Tam Thăng Tam Kỳ Quảng Nam", "Tam Phú Tam Kỳ Quảng Nam", "Tam Thanh Tam Kỳ Quảng Nam",
 
-        # --- Huyện Gia Bình (2 thị trấn, 12 xã) ---
-        "Huyện Gia Bình Bắc Ninh", "Gia Bình Bắc Ninh", "thị trấn Gia Bình Gia Bình Bắc Ninh",
-        "thị trấn Nhân Thắng Gia Bình Bắc Ninh", "xã Bình Dương Gia Bình Bắc Ninh", "xã Cao Đức Gia Bình Bắc Ninh",
-        "xã Đại Bái Gia Bình Bắc Ninh", "xã Đại Lai Gia Bình Bắc Ninh", "xã Đông Cứu Gia Bình Bắc Ninh",
-        "xã Giang Sơn Gia Bình Bắc Ninh", "xã Lãng Ngâm Gia Bình Bắc Ninh", "xã Quỳnh Phú Gia Bình Bắc Ninh",
-        "xã Song Giang Gia Bình Bắc Ninh", "xã Thái Bảo Gia Bình Bắc Ninh", "xã Vạn Ninh Gia Bình Bắc Ninh",
-        "xã Xuân Lai Gia Bình Bắc Ninh",
+        # --- Huyện Quế Sơn (3 thị trấn, 15 xã) ---
+        "Đông Phú Quế Sơn Quảng Nam", "Hương An Quế Sơn Quảng Nam", "Trung Phước Quế Sơn Quảng Nam",
+        "Quế Xuân 1 Quế Sơn Quảng Nam", "Quế Xuân 2 Quế Sơn Quảng Nam", "Quế Phú Quế Sơn Quảng Nam", "Quế Hiệp Quế Sơn Quảng Nam", "Quế Thuận Quế Sơn Quảng Nam",
+        "Quế Long Quế Sơn Quảng Nam", "Quế Châu Quế Sơn Quảng Nam", "Quế Phong Quế Sơn Quảng Nam", "Quế Cường Quế Sơn Quảng Nam", "Quế Bình Quế Sơn Quảng Nam",
+        "Quế Lâm Quế Sơn Quảng Nam", "Quế Minh Quế Sơn Quảng Nam", "Quế Ninh Quế Sơn Quảng Nam", "Quế Phước Quế Sơn Quảng Nam", "Quế Lộc Quế Sơn Quảng Nam", "Sơn Viên Quế Sơn Quảng Nam",
 
-        # --- Huyện Lương Tài (1 thị trấn, 11 xã) ---
-        "Huyện Lương Tài Bắc Ninh", "Lương Tài Bắc Ninh", "thị trấn Thứa Lương Tài Bắc Ninh",
-        "xã An Tập Lương Tài Bắc Ninh", "xã An Thịnh Lương Tài Bắc Ninh", "xã Bình Định Lương Tài Bắc Ninh",
-        "xã Lâm Thao Lương Tài Bắc Ninh", "xã Minh Tân Lương Tài Bắc Ninh", "xã Mỹ Hương Lương Tài Bắc Ninh",
-        "xã Phú Hòa Lương Tài Bắc Ninh", "xã Phú Lương Lương Tài Bắc Ninh", "xã Quảng Phú Lương Tài Bắc Ninh",
-        "xã Tân Lãng Lương Tài Bắc Ninh", "xã Trung Chính Lương Tài Bắc Ninh", "xã Trung Kênh Lương Tài Bắc Ninh",
+        # --- Thành phố Hội An (9 phường, 4 xã) ---
+        "Minh An Hội An Quảng Nam", "Sơn Phong Hội An Quảng Nam", "Cẩm Phô Hội An Quảng Nam", "Cẩm Nam Hội An Quảng Nam", "Cẩm Châu Hội An Quảng Nam",
+        "Cửa Đại Hội An Quảng Nam", "Thanh Hà Hội An Quảng Nam", "Tân An Hội An Quảng Nam", "Cẩm An Hội An Quảng Nam",
+        "Cẩm Hà Hội An Quảng Nam", "Cẩm Kim Hội An Quảng Nam", "Cẩm Thanh Hội An Quảng Nam", "Tân Hiệp Hội An Quảng Nam",
 
+        # --- Huyện Phú Ninh (1 thị trấn, 9 xã) ---
+        "Phú Thịnh Phú Ninh Quảng Nam",
+        "Tam Vinh Phú Ninh Quảng Nam", "Tam Đại Phú Ninh Quảng Nam", "Tam Dân Phú Ninh Quảng Nam", "Tam Lộc Phú Ninh Quảng Nam", "Tam Phước Phú Ninh Quảng Nam",
+        "Tam Thành Phú Ninh Quảng Nam", "Tam An Phú Ninh Quảng Nam", "Tam Đàn Phú Ninh Quảng Nam", "Tam Thái Phú Ninh Quảng Nam",
+
+        # --- Huyện Tiên Phước (1 thị trấn, 14 xã) ---
+        "Tiên Kỳ Tiên Phước Quảng Nam",
+        "Tiên Cẩm Tiên Phước Quảng Nam", "Tiên Cảnh Tiên Phước Quảng Nam", "Tiên Châu Tiên Phước Quảng Nam", "Tiên Hà Tiên Phước Quảng Nam", "Tiên Hiệp Tiên Phước Quảng Nam",
+        "Tiên Lãnh Tiên Phước Quảng Nam", "Tiên Lập Tiên Phước Quảng Nam", "Tiên Lộc Tiên Phước Quảng Nam", "Tiên Mỹ Tiên Phước Quảng Nam", "Tiên Ngọc Tiên Phước Quảng Nam",
+        "Tiên Phong Tiên Phước Quảng Nam", "Tiên Sơn Tiên Phước Quảng Nam", "Tiên Thọ Tiên Phước Quảng Nam", "Tiên An Tiên Phước Quảng Nam",
+
+        # --- Huyện Bắc Trà My (1 thị trấn, 12 xã) ---
+        "Trà My Bắc Trà My Quảng Nam",
+        "Trà Bui Bắc Trà My Quảng Nam", "Trà Đốc Bắc Trà My Quảng Nam", "Trà Đông Bắc Trà My Quảng Nam", "Trà Dương Bắc Trà My Quảng Nam", "Trà Giác Bắc Trà My Quảng Nam",
+        "Trà Giang Bắc Trà My Quảng Nam", "Trà Giáp Bắc Trà My Quảng Nam", "Trà Ka Bắc Trà My Quảng Nam", "Trà Kót Bắc Trà My Quảng Nam", "Trà Nú Bắc Trà My Quảng Nam",
+        "Trà Sơn Bắc Trà My Quảng Nam", "Trà Tân Bắc Trà My Quảng Nam",
+
+        # --- Huyện Hiệp Đức (1 thị trấn, 10 xã) ---
+        "Tân An Hiệp Đức Quảng Nam",
+        "Quế Thọ Hiệp Đức Quảng Nam", "Bình Lâm Hiệp Đức Quảng Nam", "Bình Sơn Hiệp Đức Quảng Nam", "Việt An Hiệp Đức Quảng Nam", "Hiệp Hòa Hiệp Đức Quảng Nam",
+        "Hiệp Thuận Hiệp Đức Quảng Nam", "Quế Lưu Hiệp Đức Quảng Nam", "Thăng Phước Hiệp Đức Quảng Nam", "Phước Gia Hiệp Đức Quảng Nam", "Phước Trà Hiệp Đức Quảng Nam",
+
+        # --- Huyện Nam Trà My (10 xã) ---
+        "Trà Don Nam Trà My Quảng Nam", "Trà Dơn Nam Trà My Quảng Nam", "Trà Leng Nam Trà My Quảng Nam", "Trà Mai Nam Trà My Quảng Nam", "Trà Nam Nam Trà My Quảng Nam",
+        "Trà Tập Nam Trà My Quảng Nam", "Trà Vân Nam Trà My Quảng Nam", "Trà Vinh Nam Trà My Quảng Nam", "Trà Cang Nam Trà My Quảng Nam", "Trà Linh Nam Trà My Quảng Nam",
+
+        # --- Huyện Phước Sơn (1 thị trấn, 11 xã) ---
+        "Khâm Đức Phước Sơn Quảng Nam",
+        "Phước Xuân Phước Sơn Quảng Nam", "Phước Hiệp Phước Sơn Quảng Nam", "Phước Hòa Phước Sơn Quảng Nam", "Phước Đức Phước Sơn Quảng Nam", "Phước Năng Phước Sơn Quảng Nam",
+        "Phước Mỹ Phước Sơn Quảng Nam", "Phước Thành Phước Sơn Quảng Nam", "Phước Công Phước Sơn Quảng Nam", "Phước Kim Phước Sơn Quảng Nam", "Phước Lộc Phước Sơn Quảng Nam", "Phước Chánh Phước Sơn Quảng Nam",
+
+        # --- Huyện Nam Giang (1 thị trấn, 11 xã) ---
+        "Thạnh Mỹ Nam Giang Quảng Nam",
+        "Chà Vàl Nam Giang Quảng Nam", "Zuôih Nam Giang Quảng Nam", "Tà Bhing Nam Giang Quảng Nam", "Tà Pơơ Nam Giang Quảng Nam", "Cà Dy Nam Giang Quảng Nam",
+        "La Dêê Nam Giang Quảng Nam", "Đắc Pring Nam Giang Quảng Nam", "La Êê Nam Giang Quảng Nam", "Đắc Pre Nam Giang Quảng Nam", "Đắc Tôi Nam Giang Quảng Nam", "Chơ Chun Nam Giang Quảng Nam",
+
+        # --- Huyện Đông Giang (1 thị trấn, 10 xã) ---
+        "Prao Đông Giang Quảng Nam",
+        "A Rooi Đông Giang Quảng Nam", "A Ting Đông Giang Quảng Nam", "Ba Đông Giang Quảng Nam", "Jơ Ngây Đông Giang Quảng Nam", "Ka Dăng Đông Giang Quảng Nam",
+        "Mà Cooih Đông Giang Quảng Nam", "Sông Kôn Đông Giang Quảng Nam", "Tà Lu Đông Giang Quảng Nam", "Tà Bhinh Đông Giang Quảng Nam", "Za Hung Đông Giang Quảng Nam",
+
+        # --- Huyện Tây Giang (10 xã) ---
+        "A Nông Tây Giang Quảng Nam", "A Tiêng Tây Giang Quảng Nam", "A Vương Tây Giang Quảng Nam", "Bha Lê Tây Giang Quảng Nam", "Ch'Ơm Tây Giang Quảng Nam",
+        "Dang Tây Giang Quảng Nam", "Ga Ri Tây Giang Quảng Nam", "Lăng Tây Giang Quảng Nam", "Tr'Hy Tây Giang Quảng Nam", "A Xan Tây Giang Quảng Nam",
     ]
 
     queries = []
-
-    # Mở rộng các từ khóa quét F&B chuẩn hóa bao phủ toàn diện theo từng khu vực:
-    fnb_target_areas = bacgiang_areas + bacninh_areas
+    fnb_target_areas = danang_areas + quangnam_areas
 
     for area in fnb_target_areas:
         if area not in exclude_areas:
