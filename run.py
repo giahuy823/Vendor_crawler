@@ -528,7 +528,7 @@ def main():
     parser.add_argument("--restaurant", action="store_true", help="Chỉ định cào Nhà hàng")
     parser.add_argument("--workers", type=int, default=2, help="Số lượng tiến trình chạy song song (Mặc định: 2)")
     parser.add_argument("--show", action="store_true", help="Hiển thị trình duyệt Chrome khi cào (Mặc định: chạy ngầm headless)")
-    parser.add_argument("--max-results", type=int, default=100000, help="Số lượng địa điểm tối đa mỗi worker cần thu thập (Mặc định: 10000)")
+    parser.add_argument("--max-results", type=int, default=500000, help="Số lượng địa điểm tối đa mỗi worker cần thu thập (Mặc định: 10000)")
     parser.add_argument("--output", type=str, default=None, help="Tùy chỉnh file dữ liệu chính (mặc định: data.json cho hotel, data_restaurants.json cho restaurant)")
 
     args = parser.parse_args()
